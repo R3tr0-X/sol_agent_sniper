@@ -1,0 +1,22 @@
+[package]
+name = "geyser-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+exclude.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytes.workspace = true
+futures.workspace = true 
+thiserror.workspace = true 
+tonic = { workspace = true, features = ["tls", "tls-roots"] }
+tonic-health.workspace = true 
+geyser-protos.workspace = true
+
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

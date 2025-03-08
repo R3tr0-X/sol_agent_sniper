@@ -1,0 +1,25 @@
+[package]
+name = "jito"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+exclude.workspace = true
+
+[dependencies]
+anyhow.workspace = true 
+jito-protos.workspace = true
+futures-util.workspace = true
+log.workspace = true
+prost-types.workspace = true
+rand.workspace = true
+solana-client.workspace = true
+solana-metrics.workspace = true
+solana-sdk.workspace = true
+solana-transaction-status.workspace = true
+spl-memo.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tonic.workspace = true

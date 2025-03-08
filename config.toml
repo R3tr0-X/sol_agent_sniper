@@ -1,0 +1,37 @@
+
+[config]
+
+[rpc_config]
+url = "https://mainnet.helius-rpc.com/?api-key=b980b142-0e07-487a-88c8-489f1c76bfc2"
+
+
+[geyser_config]
+url = "https://mainnet.helius-rpc.com/?api-key=b980b142-0e07-487a-88c8-489f1c76bfc2"
+# x_token = ""  uncomment if you have api keys
+
+[ape_wallets]
+pk = ""
+
+
+[jito_endpoints]
+mainnet="https://mainnet.block-engine.jito.wtf/api"
+ny="https://ny.mainnet.block-engine.jito.wtf/api"
+frankfurt="https://frankfurt.mainnet.block-engine.jito.wtf/api"
+amsterdam="https://amsterdam.mainnet.block-engine.jito.wtf/api"
+tokyo="https://tokyo.mainnet.block-engine.jito.wtf/api"
+#salt-lake="xx"
+
+
+[temporal_endpoints]
+temporal_ams = "https://ams1.secure.nozomi.temporal.xyz/?c=0b80c548-c7d8-4f85-8cd2-d47e1ec0689b" 
+temporal_fra = "https://fra2.secure.nozomi.temporal.xyz/?c=0b80c548-c7d8-4f85-8cd2-d47e1ec0689b" 
+temporal_pitt = "https://pit1.secure.nozomi.temporal.xyz/?c=0b80c548-c7d8-4f85-8cd2-d47e1ec0689b" 
+temporal_ewr = "https://ewr1.secure.nozomi.temporal.xyz/?c=0b80c548-c7d8-4f85-8cd2-d47e1ec0689b"
+
+
+[snipe_setting]
+tip = 0.001
+buy_amount = 0.1
+
+
+

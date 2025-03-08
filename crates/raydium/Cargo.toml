@@ -1,0 +1,67 @@
+[package]
+name = "raydium"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+exclude.workspace = true
+
+
+[dependencies]
+
+
+#solana 
+solana-sdk.workspace = true
+solana-client.workspace = true
+solana-account-decoder.workspace = true
+solana-metrics.workspace = true
+solana-program.workspace = true
+solana-pubsub-client.workspace = true
+solana-transaction-status.workspace = true
+
+ed25519-dalek.workspace = true
+
+#logging 
+log.workspace = true
+
+
+#spl
+spl-math.workspace = true
+spl-memo.workspace = true
+spl-token-2022.workspace = true
+spl-token.workspace = true
+spl-associated-token-account.workspace = true
+
+
+#carbon 
+carbon-core.workspace = true
+
+
+#others
+arrayref.workspace = true
+base64.workspace = true
+anyhow.workspace = true
+enumflags2.workspace = true
+eyre.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+futures.workspace = true
+rand.workspace = true
+bincode.workspace = true
+bs58.workspace = true
+lazy_static.workspace = true
+num-traits.workspace = true
+uint.workspace = true
+
+#serum(openbook)
+safe-transmute = "0.11.2"
+bytemuck = "1.12.3"
+serum_dex = { version = "0.5.10", git = "https://github.com/raydium-io/openbook-dex", features = [
+    "no-entrypoint",
+    "program",
+] }
