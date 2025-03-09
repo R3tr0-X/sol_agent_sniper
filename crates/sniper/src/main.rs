@@ -84,7 +84,7 @@ async fn main() -> eyre::Result<()> {
     for (region, endpoint) in config.jito_endpoints {
         match get_searcher_client(endpoint.as_str(), &auth_key).await {
             Ok(mut client) => {
-                let tip_accounts = client.get_tip_accounts(GetTipAccountsRequest{}).await.unwrap();
+                // let tip_accounts = client.get_tip_accounts(GetTipAccountsRequest{}).await.unwrap();
 
                 // let account = tip_accounts.into_inner().accounts;
                 // info!("tip accounts :{:?}", &account);
