@@ -16,7 +16,13 @@ thiserror.workspace = true
 tonic = { workspace = true, features = ["tls", "tls-roots"] }
 tonic-health.workspace = true 
 geyser-protos.workspace = true
+tokio.workspace = true
+log.workspace = true
 
 
-[dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+hickory-resolver = { version = "0.24", features = ["tokio-runtime"] }
+hyper-util = "0.1.10"
+hyper = "1.6.0"
+hyper-rustls = "0.27.5"
+http= "1.2.0"
+tower-service = "0.3.3"

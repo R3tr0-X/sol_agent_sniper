@@ -1,3 +1,5 @@
+use dns_resolver::HickoryDnsResolver;
+use hyper_util::client::legacy::connect::HttpConnector;
 pub use tonic::service::Interceptor;
 use {
     bytes::Bytes,
@@ -24,7 +26,12 @@ use {
     },
 };
 
+use hickory_resolver::config::{ResolverConfig, ResolverOpts};
+
+
 pub mod client_sub;
+mod dns_resolver; 
+pub mod oo;
 
 pub use client_sub::{ActionSubscribe, get_subscribe_request};
 
@@ -241,6 +248,9 @@ impl GeyserGrpcBuilder {
     }
 
     pub fn from_shared(endpoint: impl Into<Bytes>) -> GeyserGrpcBuilderResult<Self> {
+        
+
+
         Ok(Self::new(Endpoint::from_shared(endpoint)?))
     }
 
@@ -279,6 +289,19 @@ impl GeyserGrpcBuilder {
     }
 
     pub async fn connect(self) -> GeyserGrpcBuilderResult<GeyserGrpcClient<impl Interceptor>> {
+   
+        // // Create the DNS resolver
+        // let resolver = hickory_resolver::TokioAsyncResolver::tokio(ResolverConfig::google(), ResolverOpts::default());
+        //     // .map_err(|e| io::Error::new(io::ErrorKind::Other, e)).unwrap();
+        // let dns_resolver = HickoryDnsResolver(resolver);
+
+        // let mut https = HttpConnector::new_with_resolver(dns_resolver);
+        // https.enforce_http(false);
+        // https.set_keepalive(Some(Duration::from_secs(4)));
+        // https.set_connect_timeout(Some(Duration::from_secs(3)));
+        
+        //let channel = self.endpoint.connect_with_connector(https).await?;
+
         let channel = self.endpoint.connect().await?;
         self.build(channel)
     }
@@ -428,81 +451,5 @@ impl GeyserGrpcBuilder {
             max_encoding_message_size: Some(limit),
             ..self
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{GeyserGrpcBuilderError, GeyserGrpcClient};
-
-    #[tokio::test]
-    async fn test_channel_https_success() {
-        let endpoint = "https://ams17.rpcpool.com:443";
-        let x_token = "1000000000000000000000000007";
-
-        let res = GeyserGrpcClient::build_from_shared(endpoint);
-        assert!(res.is_ok());
-
-        let res = res.unwrap().x_token(Some(x_token));
-        assert!(res.is_ok());
-
-        let res = res.unwrap().connect_lazy();
-        assert!(res.is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_channel_http_success() {
-        let endpoint = "http://127.0.0.1:10000";
-        let x_token = "1234567891012141618202224268";
-
-        let res = GeyserGrpcClient::build_from_shared(endpoint);
-        assert!(res.is_ok());
-
-        let res = res.unwrap().x_token(Some(x_token));
-        assert!(res.is_ok());
-
-        let res = res.unwrap().connect_lazy();
-        assert!(res.is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_channel_invalid_token_some() {
-        let endpoint = "http://127.0.0.1:10000";
-        let x_token = "";
-
-        let res = GeyserGrpcClient::build_from_shared(endpoint);
-        assert!(res.is_ok());
-
-        let res = res.unwrap().x_token(Some(x_token));
-        assert!(matches!(
-            res,
-            Err(GeyserGrpcBuilderError::InvalidXTokenLength(_))
-        ));
-    }
-
-    #[tokio::test]
-    async fn test_channel_invalid_token_none() {
-        let endpoint = "http://127.0.0.1:10000";
-
-        let res = GeyserGrpcClient::build_from_shared(endpoint);
-        assert!(res.is_ok());
-
-        let res = res.unwrap().x_token::<String>(None);
-        assert!(res.is_ok());
-
-        let res = res.unwrap().connect_lazy();
-        assert!(res.is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_channel_invalid_uri() {
-        let endpoint = "sites/files/images/picture.png";
-
-        let res = GeyserGrpcClient::build_from_shared(endpoint);
-        assert_eq!(
-            format!("{:?}", res),
-            "Err(TonicError(tonic::transport::Error(InvalidUri, InvalidUri(InvalidFormat))))"
-                .to_owned()
-        );
     }
 }

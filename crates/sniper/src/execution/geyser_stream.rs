@@ -24,15 +24,18 @@ pub async fn block_stream(
     request: Option<SubscribeRequest>
 )-> anyhow::Result<()> {
 
+    log::info!("Starting Block Stream");
     let mut geyser_client = GeyserGrpcClient::build_from_shared(geyser_endpoint)?
         .x_token(x_token)?
-        .connect_timeout(Duration::from_secs(2))
-        .timeout(Duration::from_secs(2))
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(15))
         .tls_config(ClientTlsConfig::new().with_native_roots().with_enabled_roots())?
         .max_decoding_message_size(1024 * 1024 * 1024)
-        .connect()
-        .await
+        .connect().await
         .expect("geyser client error");
+
+    let block = geyser_client.get_latest_blockhash(None).await?;
+    log::info!("[ Block Number: {} || Block Hash: {:?} ]", &block.last_valid_block_height, &block.blockhash);
 
 
         loop {
@@ -53,6 +56,8 @@ pub async fn block_stream(
                                             latest_lock.block_number = msg.block_height.unwrap().block_height;
                                             latest_lock.block_number = blocktime;
                                             latest_lock.slot = msg.slot as i64;
+
+                                            log::info!("[ Block Number: {} || Block Hash: {:?} ]", &latest_lock.block_number, &latest_lock.block_hash);
                                             drop(latest_lock);
     
                                         },

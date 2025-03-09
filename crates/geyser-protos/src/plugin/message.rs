@@ -318,6 +318,7 @@ impl MessageEntry {
             slot: info.slot,
             index: info.index,
             num_hashes: info.num_hashes,
+            #[allow(deprecated)]
             hash: Hash::new(info.hash),
             executed_transaction_count: info.executed_transaction_count,
             starting_transaction_index: info

@@ -100,7 +100,7 @@ smallvec = "1.13.2"
 serde = { version = "1.0.215", features = ["derive"] }
 serde_json = "1.0.132"
 thiserror = "1.0"
-tokio = { version = "1.5", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1.44", features = ["full"] }
 futures-util = "0.3.28"
 futures = "0.3.31"
 rand = "0.8.5"
@@ -113,13 +113,15 @@ num-traits = "0.2"
 uint = "0.8"
 arraydeque = "0.5.1"
 borsh = { version="1.5.0", features = ["std"] }
+ring = { version = "0.17" }
+rustls = { version = "0.23.23", default-features = false, features = ["ring", "tls12"] }
 
 #grpc 
 prost = "0.13.1"
 prost-types = "0.13.3"
 protobuf-src = "1.1.0"
 prost_011 = { package = "prost", version = "0.11.9" }
-tonic = { version = "0.12.1", features = ["tls", "tls-roots"] }
+tonic = { version = "0.12.1", features = ["tls", "tls-roots", "tls-webpki-roots", "tls-native-roots"] }
 tonic-build = "0.12.1"
 tonic-health = "0.12.1"
 

@@ -403,6 +403,7 @@ pub mod convert_from {
             VersionedMessage::V0(MessageV0 {
                 header,
                 account_keys: create_pubkey_vec(message.account_keys)?,
+                #[allow(deprecated)]
                 recent_blockhash: Hash::new(message.recent_blockhash.as_slice()),
                 instructions: create_message_instructions(message.instructions)?,
                 address_table_lookups,
@@ -411,6 +412,7 @@ pub mod convert_from {
             VersionedMessage::Legacy(Message {
                 header,
                 account_keys: create_pubkey_vec(message.account_keys)?,
+                #[allow(deprecated)]
                 recent_blockhash: Hash::new(message.recent_blockhash.as_slice()),
                 instructions: create_message_instructions(message.instructions)?,
             })
