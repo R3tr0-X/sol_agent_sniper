@@ -86,8 +86,8 @@ async fn main() -> eyre::Result<()> {
             Ok(mut client) => {
                 let tip_accounts = client.get_tip_accounts(GetTipAccountsRequest{}).await.unwrap();
 
-                let account = tip_accounts.into_inner().accounts;
-                info!("tip accounts :{:?}", &account);
+                // let account = tip_accounts.into_inner().accounts;
+                // info!("tip accounts :{:?}", &account);
             
                 jito_clients.insert(region, Arc::new(Mutex::new(client)));
             }
