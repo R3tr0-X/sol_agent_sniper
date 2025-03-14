@@ -3,16 +3,17 @@ use {
         convert_to,
         geyser::{
             subscribe_update::UpdateOneof, CommitmentLevel as CommitmentLevelProto,
-            SubscribeUpdateAccount, SubscribeUpdateAccountInfo, SubscribeUpdateBlock,
-            SubscribeUpdateBlockMeta, SubscribeUpdateEntry, SubscribeUpdateSlot,
-            SubscribeUpdateTransaction, SubscribeUpdateTransactionInfo,
+            SlotStatus as SlotStatusProto, SubscribeUpdateAccount, SubscribeUpdateAccountInfo,
+            SubscribeUpdateBlock, SubscribeUpdateBlockMeta, SubscribeUpdateEntry,
+            SubscribeUpdateSlot, SubscribeUpdateTransaction, SubscribeUpdateTransactionInfo,
         },
         solana::storage::confirmed_block,
     },
     agave_geyser_plugin_interface::geyser_plugin_interface::{
         ReplicaAccountInfoV3, ReplicaBlockInfoV4, ReplicaEntryInfoV2, ReplicaTransactionInfoV2,
-        SlotStatus,
+        SlotStatus as GeyserSlotStatus,
     },
+    prost_types::Timestamp,
     solana_sdk::{
         clock::Slot,
         hash::{Hash, HASH_BYTES},
@@ -23,6 +24,7 @@ use {
         collections::HashSet,
         ops::{Deref, DerefMut},
         sync::Arc,
+        time::SystemTime,
     },
 };
 
@@ -33,24 +35,6 @@ pub enum CommitmentLevel {
     Processed,
     Confirmed,
     Finalized,
-    FirstShredReceived,
-    Completed,
-    CreatedBank,
-    Dead,
-}
-
-impl From<&SlotStatus> for CommitmentLevel {
-    fn from(status: &SlotStatus) -> Self {
-        match status {
-            SlotStatus::Processed => Self::Processed,
-            SlotStatus::Confirmed => Self::Confirmed,
-            SlotStatus::Rooted => Self::Finalized,
-            SlotStatus::FirstShredReceived => Self::FirstShredReceived,
-            SlotStatus::Completed => Self::Completed,
-            SlotStatus::CreatedBank => Self::CreatedBank,
-            SlotStatus::Dead(_error) => Self::Dead,
-        }
-    }
 }
 
 impl From<CommitmentLevel> for CommitmentLevelProto {
@@ -59,10 +43,6 @@ impl From<CommitmentLevel> for CommitmentLevelProto {
             CommitmentLevel::Processed => Self::Processed,
             CommitmentLevel::Confirmed => Self::Confirmed,
             CommitmentLevel::Finalized => Self::Finalized,
-            CommitmentLevel::FirstShredReceived => Self::FirstShredReceived,
-            CommitmentLevel::Completed => Self::Completed,
-            CommitmentLevel::CreatedBank => Self::CreatedBank,
-            CommitmentLevel::Dead => Self::Dead,
         }
     }
 }
@@ -73,15 +53,85 @@ impl From<CommitmentLevelProto> for CommitmentLevel {
             CommitmentLevelProto::Processed => Self::Processed,
             CommitmentLevelProto::Confirmed => Self::Confirmed,
             CommitmentLevelProto::Finalized => Self::Finalized,
-            CommitmentLevelProto::FirstShredReceived => Self::FirstShredReceived,
-            CommitmentLevelProto::Completed => Self::Completed,
-            CommitmentLevelProto::CreatedBank => Self::CreatedBank,
-            CommitmentLevelProto::Dead => Self::Dead,
         }
     }
 }
 
 impl CommitmentLevel {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Processed => "processed",
+            Self::Confirmed => "confirmed",
+            Self::Finalized => "finalized",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SlotStatus {
+    Processed,
+    Confirmed,
+    Finalized,
+    FirstShredReceived,
+    Completed,
+    CreatedBank,
+    Dead,
+}
+
+impl From<&GeyserSlotStatus> for SlotStatus {
+    fn from(status: &GeyserSlotStatus) -> Self {
+        match status {
+            GeyserSlotStatus::Processed => Self::Processed,
+            GeyserSlotStatus::Confirmed => Self::Confirmed,
+            GeyserSlotStatus::Rooted => Self::Finalized,
+            GeyserSlotStatus::FirstShredReceived => Self::FirstShredReceived,
+            GeyserSlotStatus::Completed => Self::Completed,
+            GeyserSlotStatus::CreatedBank => Self::CreatedBank,
+            GeyserSlotStatus::Dead(_error) => Self::Dead,
+        }
+    }
+}
+
+impl From<SlotStatusProto> for SlotStatus {
+    fn from(status: SlotStatusProto) -> Self {
+        match status {
+            SlotStatusProto::SlotProcessed => Self::Processed,
+            SlotStatusProto::SlotConfirmed => Self::Confirmed,
+            SlotStatusProto::SlotFinalized => Self::Finalized,
+            SlotStatusProto::SlotFirstShredReceived => Self::FirstShredReceived,
+            SlotStatusProto::SlotCompleted => Self::Completed,
+            SlotStatusProto::SlotCreatedBank => Self::CreatedBank,
+            SlotStatusProto::SlotDead => Self::Dead,
+        }
+    }
+}
+
+impl From<SlotStatus> for SlotStatusProto {
+    fn from(status: SlotStatus) -> Self {
+        match status {
+            SlotStatus::Processed => Self::SlotProcessed,
+            SlotStatus::Confirmed => Self::SlotConfirmed,
+            SlotStatus::Finalized => Self::SlotFinalized,
+            SlotStatus::FirstShredReceived => Self::SlotFirstShredReceived,
+            SlotStatus::Completed => Self::SlotCompleted,
+            SlotStatus::CreatedBank => Self::SlotCreatedBank,
+            SlotStatus::Dead => Self::SlotDead,
+        }
+    }
+}
+
+impl PartialEq<SlotStatus> for CommitmentLevel {
+    fn eq(&self, other: &SlotStatus) -> bool {
+        match self {
+            Self::Processed if *other == SlotStatus::Processed => true,
+            Self::Confirmed if *other == SlotStatus::Confirmed => true,
+            Self::Finalized if *other == SlotStatus::Finalized => true,
+            _ => false,
+        }
+    }
+}
+
+impl SlotStatus {
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Processed => "processed",
@@ -99,32 +149,38 @@ impl CommitmentLevel {
 pub struct MessageSlot {
     pub slot: Slot,
     pub parent: Option<Slot>,
-    pub status: CommitmentLevel,
+    pub status: SlotStatus,
     pub dead_error: Option<String>,
+    pub created_at: Timestamp,
 }
 
 impl MessageSlot {
-    pub fn from_geyser(slot: Slot, parent: Option<Slot>, status: &SlotStatus) -> Self {
+    pub fn from_geyser(slot: Slot, parent: Option<Slot>, status: &GeyserSlotStatus) -> Self {
         Self {
             slot,
             parent,
             status: status.into(),
-            dead_error: if let SlotStatus::Dead(error) = status {
+            dead_error: if let GeyserSlotStatus::Dead(error) = status {
                 Some(error.clone())
             } else {
                 None
             },
+            created_at: Timestamp::from(SystemTime::now()),
         }
     }
 
-    pub fn from_update_oneof(msg: &SubscribeUpdateSlot) -> FromUpdateOneofResult<Self> {
+    pub fn from_update_oneof(
+        msg: &SubscribeUpdateSlot,
+        created_at: Timestamp,
+    ) -> FromUpdateOneofResult<Self> {
         Ok(Self {
             slot: msg.slot,
             parent: msg.parent,
-            status: CommitmentLevelProto::try_from(msg.status)
-                .map_err(|_| "failed to parse commitment level")?
+            status: SlotStatusProto::try_from(msg.status)
+                .map_err(|_| "failed to parse slot status")?
                 .into(),
             dead_error: msg.dead_error.clone(),
+            created_at,
         })
     }
 }
@@ -179,6 +235,7 @@ pub struct MessageAccount {
     pub account: Arc<MessageAccountInfo>,
     pub slot: Slot,
     pub is_startup: bool,
+    pub created_at: Timestamp,
 }
 
 impl MessageAccount {
@@ -187,16 +244,21 @@ impl MessageAccount {
             account: Arc::new(MessageAccountInfo::from_geyser(info)),
             slot,
             is_startup,
+            created_at: Timestamp::from(SystemTime::now()),
         }
     }
 
-    pub fn from_update_oneof(msg: SubscribeUpdateAccount) -> FromUpdateOneofResult<Self> {
+    pub fn from_update_oneof(
+        msg: SubscribeUpdateAccount,
+        created_at: Timestamp,
+    ) -> FromUpdateOneofResult<Self> {
         Ok(Self {
             account: Arc::new(MessageAccountInfo::from_update_oneof(
                 msg.account.ok_or("account message should be defined")?,
             )?),
             slot: msg.slot,
             is_startup: msg.is_startup,
+            created_at,
         })
     }
 }
@@ -281,6 +343,7 @@ impl MessageTransactionInfo {
 pub struct MessageTransaction {
     pub transaction: Arc<MessageTransactionInfo>,
     pub slot: u64,
+    pub created_at: Timestamp,
 }
 
 impl MessageTransaction {
@@ -288,16 +351,21 @@ impl MessageTransaction {
         Self {
             transaction: Arc::new(MessageTransactionInfo::from_geyser(info)),
             slot,
+            created_at: Timestamp::from(SystemTime::now()),
         }
     }
 
-    pub fn from_update_oneof(msg: SubscribeUpdateTransaction) -> FromUpdateOneofResult<Self> {
+    pub fn from_update_oneof(
+        msg: SubscribeUpdateTransaction,
+        created_at: Timestamp,
+    ) -> FromUpdateOneofResult<Self> {
         Ok(Self {
             transaction: Arc::new(MessageTransactionInfo::from_update_oneof(
                 msg.transaction
                     .ok_or("transaction message should be defined")?,
             )?),
             slot: msg.slot,
+            created_at,
         })
     }
 }
@@ -310,6 +378,7 @@ pub struct MessageEntry {
     pub hash: Hash,
     pub executed_transaction_count: u64,
     pub starting_transaction_index: u64,
+    pub created_at: Timestamp,
 }
 
 impl MessageEntry {
@@ -325,10 +394,14 @@ impl MessageEntry {
                 .starting_transaction_index
                 .try_into()
                 .expect("failed convert usize to u64"),
+            created_at: Timestamp::from(SystemTime::now()),
         }
     }
 
-    pub fn from_update_oneof(msg: &SubscribeUpdateEntry) -> FromUpdateOneofResult<Self> {
+    pub fn from_update_oneof(
+        msg: &SubscribeUpdateEntry,
+        created_at: Timestamp,
+    ) -> FromUpdateOneofResult<Self> {
         Ok(Self {
             slot: msg.slot,
             index: msg.index as usize,
@@ -339,43 +412,60 @@ impl MessageEntry {
             ),
             executed_transaction_count: msg.executed_transaction_count,
             starting_transaction_index: msg.starting_transaction_index,
+            created_at,
         })
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct MessageBlockMeta(pub SubscribeUpdateBlockMeta);
+pub struct MessageBlockMeta {
+    pub block_meta: SubscribeUpdateBlockMeta,
+    pub created_at: Timestamp,
+}
 
 impl Deref for MessageBlockMeta {
     type Target = SubscribeUpdateBlockMeta;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.block_meta
     }
 }
 
 impl DerefMut for MessageBlockMeta {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
+        &mut self.block_meta
     }
 }
 
 impl MessageBlockMeta {
     pub fn from_geyser(info: &ReplicaBlockInfoV4<'_>) -> Self {
-        Self(SubscribeUpdateBlockMeta {
-            parent_slot: info.parent_slot,
-            slot: info.slot,
-            parent_blockhash: info.parent_blockhash.to_string(),
-            blockhash: info.blockhash.to_string(),
-            rewards: Some(convert_to::create_rewards_obj(
-                &info.rewards.rewards,
-                info.rewards.num_partitions,
-            )),
-            block_time: info.block_time.map(convert_to::create_timestamp),
-            block_height: info.block_height.map(convert_to::create_block_height),
-            executed_transaction_count: info.executed_transaction_count,
-            entries_count: info.entry_count,
-        })
+        Self {
+            block_meta: SubscribeUpdateBlockMeta {
+                parent_slot: info.parent_slot,
+                slot: info.slot,
+                parent_blockhash: info.parent_blockhash.to_string(),
+                blockhash: info.blockhash.to_string(),
+                rewards: Some(convert_to::create_rewards_obj(
+                    &info.rewards.rewards,
+                    info.rewards.num_partitions,
+                )),
+                block_time: info.block_time.map(convert_to::create_timestamp),
+                block_height: info.block_height.map(convert_to::create_block_height),
+                executed_transaction_count: info.executed_transaction_count,
+                entries_count: info.entry_count,
+            },
+            created_at: Timestamp::from(SystemTime::now()),
+        }
+    }
+
+    pub const fn from_update_oneof(
+        block_meta: SubscribeUpdateBlockMeta,
+        created_at: Timestamp,
+    ) -> Self {
+        Self {
+            block_meta,
+            created_at,
+        }
     }
 }
 
@@ -386,6 +476,7 @@ pub struct MessageBlock {
     pub updated_account_count: u64,
     pub accounts: Vec<Arc<MessageAccountInfo>>,
     pub entries: Vec<Arc<MessageEntry>>,
+    pub created_at: Timestamp,
 }
 
 impl MessageBlock {
@@ -401,22 +492,29 @@ impl MessageBlock {
             updated_account_count: accounts.len() as u64,
             accounts,
             entries,
+            created_at: Timestamp::from(SystemTime::now()),
         }
     }
 
-    pub fn from_update_oneof(msg: SubscribeUpdateBlock) -> FromUpdateOneofResult<Self> {
+    pub fn from_update_oneof(
+        msg: SubscribeUpdateBlock,
+        created_at: Timestamp,
+    ) -> FromUpdateOneofResult<Self> {
         Ok(Self {
-            meta: Arc::new(MessageBlockMeta(SubscribeUpdateBlockMeta {
-                slot: msg.slot,
-                blockhash: msg.blockhash,
-                rewards: msg.rewards,
-                block_time: msg.block_time,
-                block_height: msg.block_height,
-                parent_slot: msg.parent_slot,
-                parent_blockhash: msg.parent_blockhash,
-                executed_transaction_count: msg.executed_transaction_count,
-                entries_count: msg.entries_count,
-            })),
+            meta: Arc::new(MessageBlockMeta {
+                block_meta: SubscribeUpdateBlockMeta {
+                    slot: msg.slot,
+                    blockhash: msg.blockhash,
+                    rewards: msg.rewards,
+                    block_time: msg.block_time,
+                    block_height: msg.block_height,
+                    parent_slot: msg.parent_slot,
+                    parent_blockhash: msg.parent_blockhash,
+                    executed_transaction_count: msg.executed_transaction_count,
+                    entries_count: msg.entries_count,
+                },
+                created_at,
+            }),
             transactions: msg
                 .transactions
                 .into_iter()
@@ -431,8 +529,9 @@ impl MessageBlock {
             entries: msg
                 .entries
                 .iter()
-                .map(|entry| MessageEntry::from_update_oneof(entry).map(Arc::new))
+                .map(|entry| MessageEntry::from_update_oneof(entry, created_at).map(Arc::new))
                 .collect::<Result<Vec<_>, _>>()?,
+            created_at,
         })
     }
 }
@@ -459,22 +558,31 @@ impl Message {
         }
     }
 
-    pub fn from_update_oneof(oneof: UpdateOneof) -> FromUpdateOneofResult<Self> {
+    pub fn from_update_oneof(
+        oneof: UpdateOneof,
+        created_at: Timestamp,
+    ) -> FromUpdateOneofResult<Self> {
         Ok(match oneof {
-            UpdateOneof::Account(msg) => Self::Account(MessageAccount::from_update_oneof(msg)?),
-            UpdateOneof::Slot(msg) => Self::Slot(MessageSlot::from_update_oneof(&msg)?),
+            UpdateOneof::Account(msg) => {
+                Self::Account(MessageAccount::from_update_oneof(msg, created_at)?)
+            }
+            UpdateOneof::Slot(msg) => Self::Slot(MessageSlot::from_update_oneof(&msg, created_at)?),
             UpdateOneof::Transaction(msg) => {
-                Self::Transaction(MessageTransaction::from_update_oneof(msg)?)
+                Self::Transaction(MessageTransaction::from_update_oneof(msg, created_at)?)
             }
             UpdateOneof::TransactionStatus(_) => {
                 return Err("TransactionStatus message is not supported")
             }
-            UpdateOneof::Block(msg) => Self::Block(Arc::new(MessageBlock::from_update_oneof(msg)?)),
+            UpdateOneof::Block(msg) => {
+                Self::Block(Arc::new(MessageBlock::from_update_oneof(msg, created_at)?))
+            }
             UpdateOneof::Ping(_) => return Err("Ping message is not supported"),
             UpdateOneof::Pong(_) => return Err("Pong message is not supported"),
-            UpdateOneof::BlockMeta(msg) => Self::BlockMeta(Arc::new(MessageBlockMeta(msg))),
+            UpdateOneof::BlockMeta(msg) => Self::BlockMeta(Arc::new(
+                MessageBlockMeta::from_update_oneof(msg, created_at),
+            )),
             UpdateOneof::Entry(msg) => {
-                Self::Entry(Arc::new(MessageEntry::from_update_oneof(&msg)?))
+                Self::Entry(Arc::new(MessageEntry::from_update_oneof(&msg, created_at)?))
             }
         })
     }

@@ -9,9 +9,9 @@ repository.workspace = true
 exclude.workspace = true
 
 [dependencies]
-base64.workspace = true 
-bs58.workspace = true
-bytes.workspace = true
+base64 = { workspace =true, optional = true }
+bs58 = { workspace =true, optional = true }
+bytes = { workspace =true, optional = true }
 agave-geyser-plugin-interface = { workspace = true, optional = true }
 bincode = { workspace = true, optional = true }
 prost.workspace = true 
@@ -20,16 +20,23 @@ solana-account-decoder = {workspace = true, optional = true }
 solana-sdk = { workspace = true, optional = true }
 solana-transaction-status = { workspace = true, optional = true }
 solana-storage-proto.workspace = true 
-spl-token-2022.workspace = true 
-serde.workspace = true
-smallvec.workspace = true
+spl-token-2022 = { workspace =true, optional = true }
+serde = { workspace =true, optional = true }
+smallvec = { workspace =true, optional = true }
 thiserror = { workspace = true, optional = true }
-tonic.workspace = true 
+tonic = { workspace =true, optional = true }
+prost-types.workspace = true
 
 [build-dependencies]
 anyhow.workspace = true 
 protobuf-src.workspace = true 
 tonic-build.workspace = true 
+prost-types.workspace = true
+
+
+[dev-dependencies]
+prost_011 = { workspace = true }
+solana-storage-proto = { workspace = true }
 
 [features]
 default = ["convert", "tonic-compression"]
@@ -42,6 +49,13 @@ convert = [
 plugin = [
     "convert",
     "dep:agave-geyser-plugin-interface",
-    "dep:thiserror"
+    "dep:base64",
+    "dep:bs58",
+    "dep:bytes",
+    "dep:serde",
+    "dep:smallvec",
+    "dep:spl-token-2022",
+    "dep:thiserror",
+    "dep:tonic"
 ]
 tonic-compression = ["tonic/gzip", "tonic/zstd"]

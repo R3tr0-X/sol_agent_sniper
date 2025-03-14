@@ -1,5 +1,4 @@
 use jito::get_searcher_client;
-use jito_protos::searcher::GetTipAccountsRequest;
 use sol_agent_sniper::{
   embed, Config,
   SniperConfig, Executor, 
@@ -10,16 +9,17 @@ use sol_agent_sniper::{
 };
 use tokio::sync::Mutex;
 use raydium::{AMM_PROGRAM, MARKET_PROGRAM};
-use log::{LevelFilter, info};
+use log::{LevelFilter, info, error};
 use fern::colors::{Color, ColoredLevelConfig};
 use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_sdk::{signature::Keypair, signer::Signer};
 use std::{collections::HashMap, sync::Arc};
 use spl_token;
+use solana_pubsub_client::nonblocking::pubsub_client::PubsubClient;
 
 
 
-#[tokio::main(flavor = "multi_thread", worker_threads = 16)]
+#[tokio::main]
 async fn main() -> eyre::Result<()> {
 
    
@@ -44,10 +44,11 @@ async fn main() -> eyre::Result<()> {
             ))
         })
     .chain(std::io::stdout())
-    .level(log::LevelFilter::Debug)
-    .level_for("sol-agent-sniper::execution::geyser_stream::block_stream", LevelFilter::Debug)
-    .level_for("sol-agent-sniper::Executor", LevelFilter::Debug)
-    .level_for("jito::get_searcher_client", LevelFilter::Debug)
+    .level(log::LevelFilter::Info)
+    .level_for("sol-agent-sniper::execution::geyser_stream::block_stream", LevelFilter::Info)
+    .level_for("sol-agent-sniper::execution::new_mints::new_mints_worker", LevelFilter::Info)
+    .level_for("sol-agent-sniper::Executor", LevelFilter::Info)
+    .level_for("jito::get_searcher_client", LevelFilter::Info)
     .apply()?;
 
 
@@ -61,6 +62,7 @@ async fn main() -> eyre::Result<()> {
     
     let signer = Arc::new(Keypair::from_base58_string(&config.ape_wallet.pk));
     let rpc_client = Arc::new(RpcClient::new(config.rpc_config.url));
+    let sub_client = Arc::new(PubsubClient::new(&config.ws_config.url).await.unwrap());
 
     log::info!("Signer Address: {:?}", signer.pubkey());
 
@@ -72,23 +74,21 @@ async fn main() -> eyre::Result<()> {
     log::info!("Creating Geysers Requests");
     // subscribe request 
     let subscribe_request = RequestWithFilters::new()
+        .set_filter_name(String::from("Progam_Stream"))        
         .add_account_owner(PUMPFUN_PROGRAM.to_string()) 
         .add_account_owner(AMM_PROGRAM.to_string())
         .add_account_owner(MARKET_PROGRAM.to_string())
         .add_account_owner(spl_token::id().to_string())
         .subscribe_request().unwrap();
+    
 
     log::info!("creating jito clients");
     // Jito Clients 
     let mut jito_clients = HashMap::new();
     for (region, endpoint) in config.jito_endpoints {
         match get_searcher_client(endpoint.as_str(), &auth_key).await {
-            Ok(mut client) => {
-                // let tip_accounts = client.get_tip_accounts(GetTipAccountsRequest{}).await.unwrap();
-
-                // let account = tip_accounts.into_inner().accounts;
-                // info!("tip accounts :{:?}", &account);
-            
+            Ok(client) => {
+          
                 jito_clients.insert(region, Arc::new(Mutex::new(client)));
             }
             Err(e) => {
@@ -109,14 +109,39 @@ async fn main() -> eyre::Result<()> {
     info!("Starting Sniper Executor");
    
    let mut executor = Executor::new(signer.clone(), rpc_client.clone(), sniper_config.clone());
+   let mut worker_handles = Vec::new();
+
+   executor.connect_geyser_stream(config.geyser_config.url, config.geyser_config.x_token, Some(subscribe_request), &mut worker_handles)
+        // .start_ws_workers(sub_client, &mut worker_handles)
+        .start_new_mint_worker(&mut worker_handles)
+        .start_buy_sell_workers(&mut worker_handles)
+        .start_update_worker(&mut worker_handles)
+        .start_jito_broadcast_worker(jito_clients, &mut worker_handles)
+        .start_temporal_broadcast_worker(temporal_clients, &mut worker_handles);   
 
 
-   executor.connect_geyser_stream(config.geyser_config.url, config.geyser_config.x_token, Some(subscribe_request))
-        .start_new_mint_worker()
-        .start_buy_sell_workers()
-        .start_update_worker()
-        .start_jito_broadcast_worker(jito_clients)
-        .start_temporal_broadcast_worker(temporal_clients);    
+
+      
+    // Checking workers, logging if some close
+    let _ = tokio::task::spawn(async move {
+        while !worker_handles.is_empty() {
+            let (result, _index, remaining_futures) = futures::future::select_all(worker_handles).await;
+            match result {
+                Ok(work_result) => match work_result {
+                    Ok(s) => {
+                        info!("ActorWorker {_index} finished : {:?}", s)
+                    }
+                    Err(e) => {
+                        error!("ActorWorker {_index} error : {e}")
+                    }
+                },
+                Err(e) => {
+                    error!("ActorWorker join error {_index} : {e}")
+                }
+            }
+            worker_handles = remaining_futures;
+        }
+    }).await; 
 
 
 

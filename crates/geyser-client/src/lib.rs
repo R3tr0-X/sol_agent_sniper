@@ -27,13 +27,8 @@ use {
 };
 
 use hickory_resolver::config::{ResolverConfig, ResolverOpts};
+mod dns_resolver;
 
-
-pub mod client_sub;
-mod dns_resolver; 
-pub mod oo;
-
-pub use client_sub::{ActionSubscribe, get_subscribe_request};
 
 #[derive(Debug, Clone)]
 pub struct InterceptorXToken {
@@ -300,7 +295,7 @@ impl GeyserGrpcBuilder {
         // https.set_keepalive(Some(Duration::from_secs(4)));
         // https.set_connect_timeout(Some(Duration::from_secs(3)));
         
-        //let channel = self.endpoint.connect_with_connector(https).await?;
+        // let channel = self.endpoint.connect_with_connector(https).await?;
 
         let channel = self.endpoint.connect().await?;
         self.build(channel)

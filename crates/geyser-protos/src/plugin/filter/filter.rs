@@ -26,7 +26,7 @@ use {
             },
             message::{
                 CommitmentLevel, Message, MessageAccount, MessageBlock, MessageBlockMeta,
-                MessageEntry, MessageSlot, MessageTransaction,
+                MessageEntry, MessageSlot, MessageTransaction, SlotStatus,
             },
         },
     },
@@ -34,7 +34,8 @@ use {
     bytes::buf::BufMut,
     prost::encoding::{encode_key, encode_varint, WireType},
     solana_sdk::{
-        bs58, pubkey::{ParsePubkeyError, Pubkey}, signature::{ParseSignatureError, Signature}
+        pubkey::{ParsePubkeyError, Pubkey},
+        signature::{ParseSignatureError, Signature},
     },
     spl_token_2022::{generic_token_account::GenericTokenAccount, state::Account as TokenAccount},
     std::{
@@ -74,24 +75,24 @@ pub enum FilterError {
 pub type FilterResult<T> = Result<T, FilterError>;
 
 macro_rules! filtered_updates_once_owned {
-    ($filters:ident, $message:expr) => {{
+    ($filters:ident, $message:expr, $created_at:expr) => {{
         let mut messages = FilteredUpdates::new();
         if !$filters.is_empty() {
-            messages.push(FilteredUpdate::new($filters, $message));
+            messages.push(FilteredUpdate::new($filters, $message, $created_at));
         }
         messages
     }};
 }
 
 macro_rules! filtered_updates_once_ref {
-    ($filters:ident, $message:expr) => {{
+    ($filters:ident, $message:expr, $created_at:expr) => {{
         let mut messages = FilteredUpdates::new();
         if !$filters.is_empty() {
             let mut message_filters = FilteredUpdateFilters::new();
             for filter in $filters {
                 message_filters.push(filter.clone());
             }
-            messages.push(FilteredUpdate::new(message_filters, $message));
+            messages.push(FilteredUpdate::new(message_filters, $message, $created_at));
         }
         messages
     }};
@@ -169,9 +170,19 @@ impl Filter {
 
     fn decode_commitment(commitment: Option<i32>) -> FilterResult<CommitmentLevel> {
         let commitment = commitment.unwrap_or(CommitmentLevelProto::Processed as i32);
-        CommitmentLevelProto::try_from(commitment)
+        let commitment = CommitmentLevelProto::try_from(commitment)
             .map(Into::into)
-            .map_err(|_error| FilterError::InvalidCommitment { commitment })
+            .map_err(|_error| FilterError::InvalidCommitment { commitment })?;
+        if !matches!(
+            commitment,
+            CommitmentLevel::Processed | CommitmentLevel::Confirmed | CommitmentLevel::Finalized
+        ) {
+            Err(FilterError::InvalidCommitment {
+                commitment: commitment as i32,
+            })
+        } else {
+            Ok(commitment)
+        }
     }
 
     fn decode_pubkeys<'a>(
@@ -338,7 +349,8 @@ impl FilterAccounts {
         let filters = filter.get_filters();
         filtered_updates_once_owned!(
             filters,
-            FilteredUpdateOneof::account(message, accounts_data_slice.clone())
+            FilteredUpdateOneof::account(message, accounts_data_slice.clone()),
+            message.created_at
         )
     }
 }
@@ -482,8 +494,8 @@ impl FilterAccountsLamports {
         match self {
             Self::Eq(value) => value == lamports,
             Self::Ne(value) => value != lamports,
-            Self::Lt(value) => value < lamports,
-            Self::Gt(value) => value > lamports,
+            Self::Lt(value) => value > lamports,
+            Self::Gt(value) => value < lamports,
         }
     }
 }
@@ -579,12 +591,14 @@ impl<'a> FilterAccountsMatch<'a> {
 #[derive(Debug, Default, Clone, Copy)]
 struct FilterSlotsInner {
     filter_by_commitment: bool,
+    interslot_updates: bool,
 }
 
 impl FilterSlotsInner {
     fn new(filter: SubscribeRequestFilterSlots) -> Self {
         Self {
             filter_by_commitment: filter.filter_by_commitment.unwrap_or_default(),
+            interslot_updates: filter.interslot_updates.unwrap_or_default(),
         }
     }
 }
@@ -623,14 +637,27 @@ impl FilterSlots {
             .filters
             .iter()
             .filter_map(|(name, inner)| {
-                if !inner.filter_by_commitment || commitment == Some(message.status) {
+                if (!inner.filter_by_commitment
+                    || commitment
+                        .map(|commitment| commitment == message.status)
+                        .unwrap_or(false))
+                    && (inner.interslot_updates
+                        || matches!(
+                            message.status,
+                            SlotStatus::Processed | SlotStatus::Confirmed | SlotStatus::Finalized
+                        ))
+                {
                     Some(name.clone())
                 } else {
                     None
                 }
             })
             .collect::<FilteredUpdateFilters>();
-        filtered_updates_once_owned!(filters, FilteredUpdateOneof::slot(message.clone()))
+        filtered_updates_once_owned!(
+            filters,
+            FilteredUpdateOneof::slot(message.clone()),
+            message.created_at
+        )
     }
 }
 
@@ -784,7 +811,8 @@ impl FilterTransactions {
                 FilterTransactionsType::TransactionStatus => {
                     FilteredUpdateOneof::transaction_status(message)
                 }
-            }
+            },
+            message.created_at
         )
     }
 }
@@ -812,7 +840,11 @@ impl FilterEntries {
 
     fn get_updates(&self, message: &Arc<MessageEntry>) -> FilteredUpdates {
         let filters = self.filters.as_slice();
-        filtered_updates_once_ref!(filters, FilteredUpdateOneof::entry(Arc::clone(message)))
+        filtered_updates_once_ref!(
+            filters,
+            FilteredUpdateOneof::entry(Arc::clone(message)),
+            message.created_at
+        )
     }
 }
 
@@ -909,8 +941,11 @@ impl FilterBlocks {
                     .accounts
                     .iter()
                     .filter_map(|account| {
+
+                        
                         if !inner.account_include.is_empty()
                             && !inner.account_include.contains(&account.pubkey)
+                            && !inner.account_include.contains(&account.owner)
                         {
                             None
                         } else {
@@ -940,6 +975,7 @@ impl FilterBlocks {
                     accounts,
                     entries,
                 })),
+                message.created_at,
             ));
         }
         updates
@@ -971,7 +1007,8 @@ impl FilterBlocksMeta {
         let filters = self.filters.as_slice();
         filtered_updates_once_ref!(
             filters,
-            FilteredUpdateOneof::block_meta(Arc::clone(message))
+            FilteredUpdateOneof::block_meta(Arc::clone(message)),
+            message.created_at
         )
     }
 }
@@ -1087,6 +1124,7 @@ mod tests {
                 message::{Message, MessageTransaction, MessageTransactionInfo},
             },
         },
+        prost_types::Timestamp,
         solana_sdk::{
             hash::Hash,
             message::{v0::LoadedAddresses, Message as SolMessage, MessageHeader},
@@ -1095,7 +1133,11 @@ mod tests {
             transaction::{SanitizedTransaction, Transaction},
         },
         solana_transaction_status::TransactionStatusMeta,
-        std::{collections::HashMap, sync::Arc, time::Duration},
+        std::{
+            collections::HashMap,
+            sync::Arc,
+            time::{Duration, SystemTime},
+        },
     };
 
     fn create_filter_names() -> FilterNames {
@@ -1149,6 +1191,7 @@ mod tests {
                 account_keys,
             }),
             slot: 100,
+            created_at: Timestamp::from(SystemTime::now()),
         }
     }
 
@@ -1166,6 +1209,7 @@ mod tests {
             commitment: None,
             accounts_data_slice: Vec::new(),
             ping: None,
+            from_slot: None,
         };
         let limit = FilterLimits::default();
         let filter = Filter::new(&config, &limit, &mut create_filter_names());
@@ -1197,6 +1241,7 @@ mod tests {
             commitment: None,
             accounts_data_slice: Vec::new(),
             ping: None,
+            from_slot: None,
         };
         let mut limit = FilterLimits::default();
         limit.accounts.any = false;
@@ -1232,6 +1277,7 @@ mod tests {
             commitment: None,
             accounts_data_slice: Vec::new(),
             ping: None,
+            from_slot: None,
         };
         let mut limit = FilterLimits::default();
         limit.transactions.any = false;
@@ -1266,6 +1312,7 @@ mod tests {
             commitment: None,
             accounts_data_slice: Vec::new(),
             ping: None,
+            from_slot: None,
         };
         let mut limit = FilterLimits::default();
         limit.transactions.any = false;
@@ -1306,6 +1353,7 @@ mod tests {
             commitment: None,
             accounts_data_slice: Vec::new(),
             ping: None,
+            from_slot: None,
         };
         let limit = FilterLimits::default();
         let filter = Filter::new(&config, &limit, &mut create_filter_names()).unwrap();
@@ -1370,6 +1418,7 @@ mod tests {
             commitment: None,
             accounts_data_slice: Vec::new(),
             ping: None,
+            from_slot: None,
         };
         let limit = FilterLimits::default();
         let filter = Filter::new(&config, &limit, &mut create_filter_names()).unwrap();
@@ -1434,6 +1483,7 @@ mod tests {
             commitment: None,
             accounts_data_slice: Vec::new(),
             ping: None,
+            from_slot: None,
         };
         let limit = FilterLimits::default();
         let filter = Filter::new(&config, &limit, &mut create_filter_names()).unwrap();
@@ -1484,6 +1534,7 @@ mod tests {
             commitment: None,
             accounts_data_slice: Vec::new(),
             ping: None,
+            from_slot: None,
         };
         let limit = FilterLimits::default();
         let filter = Filter::new(&config, &limit, &mut create_filter_names()).unwrap();
@@ -1556,6 +1607,7 @@ mod tests {
             commitment: None,
             accounts_data_slice: Vec::new(),
             ping: None,
+            from_slot: None,
         };
         let limit = FilterLimits::default();
         let filter = Filter::new(&config, &limit, &mut create_filter_names()).unwrap();

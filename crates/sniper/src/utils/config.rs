@@ -37,6 +37,7 @@ pub struct ApeWallet {
 pub struct Config {
     //pub influxdb: Option<InfluxDbConfig>,
     pub rpc_config: RpcConfig,
+    pub ws_config: RpcConfig,
     pub geyser_config: GeyserConfig,
     pub ape_wallet: ApeWallet,
     pub jito_endpoints: HashMap<String, String>,

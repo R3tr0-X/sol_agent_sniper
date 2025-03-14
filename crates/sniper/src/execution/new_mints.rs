@@ -36,8 +36,7 @@ pub async fn new_mints_worker(
     loop {
         tokio::select! {
             msg = instruction_rx.recv() => {
-                let instructions = msg;
-                
+                let instructions = msg;               
 
                 
                 match instructions {
@@ -48,15 +47,20 @@ pub async fn new_mints_worker(
                         let accounts = msg.unwrap();
                         let accounts = accounts.accounts_update;
 
+
                         let mut buys = Vec::new();
+                        let mut count = 0;
                         for instruction in instructions.into_iter() {
                             if let Some(raydium_ix) = decode_raydiumv4_instruction(&instruction) {
                                 match raydium_ix.data {
                                     RaydiumAmmV4Instruction::Initialize2(_initialize2) => {
+                                        log::info!("Initialize2");
                                         let accounts_meta = raydium_ix.accounts;
                                         let addrs = Initialize2::arrange_accounts(&accounts_meta).unwrap();
 
                                         let mut snipe_write = snipes.write().await;
+
+                                        let pool_account = rpc_client.get_account(&addrs.amm).await.unwrap();
 
                                         let mut raydium_token = RaydiumNewToken::default();
                                         let is_pc;
@@ -77,7 +81,7 @@ pub async fn new_mints_worker(
 
                                         if snipe_write.pumpfun.contains_key(&raydium_token.mint) {
                                             let pump_token = snipe_write.pumpfun.remove(&raydium_token.mint).unwrap();
-                                            let pump_lock = pump_token.write().unwrap();
+                                            let pump_lock = pump_token.write().await;
 
                                             if pump_lock.token_ata == raydium_token.token_ata {
                                                 let mut pool = RaydiumV4Pool::default();
@@ -125,6 +129,7 @@ pub async fn new_mints_worker(
                                                 
 
 
+                                                log::info!("New Raydium Migration: {:?}", &raydium_token.mint);
 
                                                 snipe_write.raydium.insert(raydium_token.mint, raydium_token.into());
                                             }
@@ -135,9 +140,10 @@ pub async fn new_mints_worker(
                                             pool.pool_addr = addrs.amm;
                                             pool.is_pc = is_pc;
 
-                                            let account = accounts.get(&pool.pool_addr).unwrap();
+                                            // let account = accounts.get(&pool.pool_addr).unwrap();
 
-                                            if let Some(decoded_account) = decode_raydiumv4_account(&account) {
+
+                                            if let Some(decoded_account) = decode_raydiumv4_account(&pool_account) {
                                                 match decoded_account {
                                                     RaydiumAmmV4Account::AmmInfo(pool_state) => {
                                                         let open_order_account = accounts.get(&pool_state.open_orders);
@@ -196,6 +202,7 @@ pub async fn new_mints_worker(
                                                             token: raydium_token.mint
                                                         };
 
+                                                        log::info!("New Raydium Migration: {:?}", &raydium_token.mint);
 
                                                         snipe_write.raydium.insert(raydium_token.mint, raydium_token.into());
                                                         drop(snipe_write);
@@ -214,9 +221,10 @@ pub async fn new_mints_worker(
 
                             } 
 
-                            if let Some(pumpfun_ix) = decode_pumpfun_instruction(&instruction)  {
+                           if let Some(pumpfun_ix) = decode_pumpfun_instruction(&instruction)  {
                                 match pumpfun_ix.data {
                                     PumpfunInstruction::Create(_create) => {
+                                        log::info!("Pumpfun Create");
                                         let accounts_meta = pumpfun_ix.accounts;
 
                                         let mut snipe_write = snipes.write().await;
@@ -229,20 +237,28 @@ pub async fn new_mints_worker(
                                         pumpfun_token.associated_bonding_curve = addrs.associated_bonding_curve;
 
 
+                                        log::info!("New Pumpfun Token: {:?}", &pumpfun_token.mint);
+                                        
                                         snipe_write.pumpfun.insert(pumpfun_token.mint, pumpfun_token.into());                                    
 
                                     },
-                                    _=> {}
+                                    _=> { 
+                                    }
                                 }
 
                             }
                             
-                            
+                          count += 1;
                         }
 
-                        if let Err(e) = buy_info.send(buys).await {
-                            log::error!("Error Buy Info Broacaster => Buy Worker: {:?}", e);
-                        }
+                        log::info!("Instruction Processed: {:?}", &count);
+
+                        if !buys.is_empty(){
+                            if let Err(e) = buy_info.send(buys).await {
+                                log::error!("Error Buy Info Broacaster => Buy Worker: {:?}", e);
+                            }
+
+                        }                       
 
                     },
                     Err(e) => {

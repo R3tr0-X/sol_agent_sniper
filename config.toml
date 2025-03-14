@@ -4,9 +4,13 @@
 [rpc_config]
 url = "https://mainnet.helius-rpc.com/?api-key=b980b142-0e07-487a-88c8-489f1c76bfc2"
 
+[ws_config]
+url = "wss://cockfights-inchworm-hhoiorlful-dedicated.helius-rpc.com?api-key=4500af55-9461-480c-b798-886fd84b83c9"
+
 
 [geyser_config]
-url = "https://solana-yellowstone-grpc.publicnode.com:443"
+url = "https://cockfights-inchworm-hhoiorlful-dedicated-lb.helius-rpc.com:2053"
+#"https://solana-yellowstone-grpc.publicnode.com:443"
 #"https://cockfights-inchworm-hhoiorlful-dedicated-lb.helius-rpc.com:2053"
 x_token = "b458b216-b7b5-4d30-b92e-8d3d7004d79b"  #uncomment if you have api keys
 

@@ -14,8 +14,6 @@ pub struct BlockAccountUpdate {
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct BlockLogs {
-    pub block_header: Hash,
-    pub blocktime: u64,
-    pub block_number: u64,
+    pub block_hash: Hash,
     pub logs: Vec<String>,
 }

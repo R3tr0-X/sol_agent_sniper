@@ -89,7 +89,10 @@ pub async fn jito_broadcaster_worker(
     let mut bundle_rx = bundle_channel.subscribe().await;
 
     let mut cache_ixes: ArrayDeque<Instruction, 30, arraydeque::Saturating> = ArrayDeque::new();
-    let mut txns = Vec::new();
+    let mut tip_ix_cache: ArrayDeque<Instruction, 15, arraydeque::Saturating> = ArrayDeque::new();
+    let mut txns = Vec::with_capacity(10);
+
+    let mut now = Instant::now();
     
     loop {
         tokio::select! {
@@ -101,41 +104,54 @@ pub async fn jito_broadcaster_worker(
                         let signer = broadcast_request.signer; 
                         let ixes = broadcast_request.tx_bundle.unwrap();   
 
-                        let now = Instant::now();
+                       
                         let two_hundred_mili = Duration::from_millis(100);                    
-                        let blockhash = broadcast_request.recent_blockhash;
+                        let blockhash = broadcast_request.recent_blockhash;                      
 
-                        while now.elapsed() <= two_hundred_mili || txns.len() == 5 {                                        
-                            cache_ixes.extend_back(ixes.clone().into_iter());
 
-                            let mut new_ixes = Vec::new();
-                            for _i in 0..5 {
-                                new_ixes.push(cache_ixes.pop_front().unwrap())
-                            }
+                        if now.elapsed() <= two_hundred_mili || txns.len() <= 6 {                                          
 
-                            let tip_accounts = generate_tip_accounts();
-                            let tip_account = tip_accounts[OsRng.gen_range(0..tip_accounts.len())];
-                            new_ixes.push(transfer(&signer.pubkey(), &tip_account, broadcast_request.tips.ok_or(0).unwrap()));
-
-                            let txn = VersionedTransaction::from(Transaction::new_signed_with_payer(
-                                new_ixes.as_slice(),
-                                Some(&signer.pubkey()),
-                                &[signer.as_ref()],
-                                blockhash
-                            ));
-                                                
-                            txns.push(txn);                                     
-                                        
-                            let txn_ref = Arc::new(txns.clone());
+                            #[allow(unused_assignments)]
+                            let mut txns_clone = Vec::with_capacity(5);
+                            txns_clone = txns.drain(..).collect();
+                            let txn_ref = Arc::new(txns_clone);
                              
                             for (_region, client) in clients.iter() {
                                 let client = client.clone();
                                 tokio::task::spawn(
                                     broadcast_task(rpc_client.clone(), txn_ref.clone(),  client.clone())
                                 );
-                            }                    
+                            }    
+
+                            now = Instant::now();      
                         
+                        } else {
+
+                            // Instructions Caching 
+                            let tip_accounts = generate_tip_accounts();
+                            let tip_account = tip_accounts[OsRng.gen_range(0..tip_accounts.len())];
+                            cache_ixes.extend_back(ixes.into_iter());
+                            let _ = tip_ix_cache.push_back(transfer(&signer.pubkey(), &tip_account, broadcast_request.tips.ok_or(0).unwrap()));
+
+
+                            // Txn Caching
+                            let mut new_ixes = Vec::with_capacity(5);
+                            for _i in 0..5 {
+                                new_ixes.push(cache_ixes.pop_front().unwrap());
+                                new_ixes.push(tip_ix_cache.pop_front().unwrap());
+                            }
+    
+                            let txn = VersionedTransaction::from(Transaction::new_signed_with_payer(
+                                new_ixes.as_slice(),
+                                Some(&signer.pubkey()),
+                                &[signer.as_ref()],
+                                blockhash
+                            ));
+    
+                            txns.push(txn);                            
+
                         }
+               
                     }
                     Err(e)=>{
                         error!("Jito_broadcaster_worker {}", e)

@@ -5,7 +5,7 @@ use solana_sdk::{account::Account, pubkey::Pubkey};
 use tokio::sync::{broadcast::error::RecvError, RwLock};
 use log::error;
 use std::{collections::BTreeMap, sync::Arc};
-use raydium::{decode_raydiumv4_account, RaydiumAmmV4Account, get_keys_for_market, get_queue_data, SOLC_MINT};
+use raydium::{decode_raydiumv4_account, RaydiumAmmV4Account, get_keys_for_market, get_queue_data};
 use crate::pumpfun::{TRADE_EVENT_SIZE, TradeEvent, LAMPORTS_PER_SOL, decode_pumpfun_account};
 use crate::utils::{
     BlockAccountUpdate, BlockLogs, Broadcaster, BuyInfo, EventStackFrame, PoolUpdate, SellInfo, Snipes, TradeType
@@ -66,9 +66,12 @@ pub async fn update_worker(
 
                         stack_frame.clear();
     
-                        if let Err(e) = buy_channel.send(buys).await {
-                            error!("Sniper sell Tx Broadcast error: {}", e);
+                        if !buys.is_empty(){
+                            if let Err(e) = buy_channel.send(buys).await {
+                                error!("Sniper sell Tx Broadcast error: {}", e);
+                            }
                         }
+                       
                 
                         raydiumv4_update_task(
                             &rpc_client,
@@ -77,13 +80,14 @@ pub async fn update_worker(
                             &snipes
                         ).await.unwrap();
             
-                        if let Err(e) = sell_channel.send(sells).await {
-                            error!("Sniper sell Tx Broadcast error: {}", e);
+
+                        if !sells.is_empty() {
+                            if let Err(e) = sell_channel.send(sells).await {
+                                error!("Sniper sell Tx Broadcast error: {}", e);
+                            }
                         }
-
-
-
-                    } else {
+                        
+                     } else {
                         let e = accounts_msg.unwrap();
                         log::error!("Account Broadcast Error: {:?}", e);
                     } 
@@ -115,8 +119,7 @@ pub async fn pumpfun_update_task(
 
     
     let snipes_read = snipes.read().await;
-    logs.iter()
-     .for_each(|log| {
+    for log in logs.iter() {
         let log_decoded = bs58::decode(&log).into_vec().unwrap();
 
         match log_decoded.len() == TRADE_EVENT_SIZE {
@@ -124,7 +127,7 @@ pub async fn pumpfun_update_task(
                 let trade_event = TradeEvent::decode_trade_event(&log_decoded).unwrap();
                 if let Some(pump_token) = snipes_read.pumpfun.get(&trade_event.mint) {
                         
-                    let mut pump_lock = pump_token.write().unwrap();
+                    let mut pump_lock = pump_token.write().await;
                     pump_lock.pool.virtual_sol_reserve = trade_event.virtual_sol_reserves;
                     pump_lock.pool.virtual_token_reserve = trade_event.virtual_token_reserves;
 
@@ -157,7 +160,7 @@ pub async fn pumpfun_update_task(
             false => {}
         }
 
-     });
+     }
 
      Ok(())
 }
@@ -171,14 +174,19 @@ pub async fn raydiumv4_update_task(
 ) -> anyhow::Result<()> {
 
     let snipes_read = snipes.read().await;
-    for(_addr, account) in accounts.iter(){ 
-        if let Some(decoded_account) = decode_raydiumv4_account(&account) {
+
+    for (_token,  raydium_snipe) in &snipes_read.raydium {
+
+        let mut raydium_token = raydium_snipe.write().await;
+        let pool_account = rpc_client.get_account(&raydium_token.strategy.pool.pool_addr).await.expect("error pool account");
+
+
+        if let Some(decoded_account) = decode_raydiumv4_account(&pool_account) {
             match decoded_account {
-                RaydiumAmmV4Account::AmmInfo(pool_state) => {
+                RaydiumAmmV4Account::AmmInfo(pool_state) => {  
+                                
                     let open_order_account = accounts.get(&pool_state.open_orders);
                     let market_account = accounts.get(&pool_state.market);
-                    let token_1 = &pool_state.pc_vault_mint;
-                    let token_2 = &pool_state.coin_vault_mint;
 
                     let (mut market_pubkeys, open_orders, event_queue_addr) = get_keys_for_market(
                         rpc_client.as_ref(),
@@ -197,64 +205,48 @@ pub async fn raydiumv4_update_task(
                         &pool_state.open_orders,
                         event_queue_account
                     ).await.unwrap();  
+                        
+
+                    let pc_data = rpc_client.get_account(&pool_state.pc_vault).await.expect("error pd data");
+                    let coin_data  = rpc_client.get_account(&pool_state.coin_vault).await.expect("error coin data");
+                    let pc_mint_amount = spl_token::state::Account::unpack(&pc_data.data).unwrap().amount;
+                    let coin_mint_amount = spl_token::state::Account::unpack(&coin_data.data).unwrap().amount;
+
+                    raydium_token.strategy.pool.update(pool_state, market_pubkeys);
+                    raydium_token.strategy.pool.coin_mint_amount = coin_mint_amount;
+                    raydium_token.strategy.pool.pc_mint_amount = pc_mint_amount;
+
+                    // updating trade events
+                    raydium_token.strategy.update_trade_events(PoolUpdate{timestamp: 0});
 
 
-                   
-                    let mut is_pc = false;
+                    let actions = raydium_token.strategy.check_positions();
 
-                    let pc_data = rpc_client.get_account(&pool_state.pc_vault).await?;
-                    let coin_data  = rpc_client.get_account(&pool_state.coin_vault).await?;
-                    let pc_mint_amount = spl_token::state::Account::unpack(&pc_data.data)?.amount;
-                    let coin_mint_amount = spl_token::state::Account::unpack(&coin_data.data)?.amount;
+                    match actions {
+                        crate::utils::PositionAction::EmergencyExit => {
+                            let mut sol_out = raydium_token.strategy.pool.get_price(raydium_token.strategy.pool.is_pc).unwrap();
+                                            
+                            sol_out = sol_out / LAMPORTS_PER_SOL as f64;
+                            log::info!("Emergency Exit: {} -> Token {:?}", raydium_token.mint, sol_out);
+                    
+                            let sell_info = SellInfo{                             
+                                sell_amount: raydium_token.strategy.position.token_held as u64,
+                                token: raydium_token.mint,
+                                trade_type: TradeType::Raydium
+                            };
 
-                    let mint = if token_1 == &SOLC_MINT  {
-                        *token_2
-                    } else {
-                        is_pc = true;
-                        *token_1
-                    };
+                            sells.push(sell_info);  
+                        } 
+                        _=> {}
+                    }   
 
-
-                    if let Some(snipe) = snipes_read.raydium.get(&mint) {
-                        let mut snipe_lock = snipe.write().unwrap();
-                        snipe_lock.strategy.pool.update(pool_state, market_pubkeys);
-                        snipe_lock.strategy.pool.coin_mint_amount = coin_mint_amount;
-                        snipe_lock.strategy.pool.pc_mint_amount = pc_mint_amount;
-
-                        // updating trade events
-                        snipe_lock.strategy.update_trade_events(PoolUpdate{timestamp: 0});
-
-
-                        let actions = snipe_lock.strategy.check_positions();
-
-                        match actions {
-                            crate::utils::PositionAction::ReducePosition(_) => {},
-                            crate::utils::PositionAction::EmergencyExit => {
-                                let mut sol_out = snipe_lock.strategy.pool.get_price(is_pc).unwrap();
-                                
-                                sol_out = sol_out / LAMPORTS_PER_SOL as f64;
-                                log::info!("Token {:?} Emergency Exit: {}", snipe_lock.mint, sol_out);
-        
-                                let sell_info = SellInfo{                             
-                                    sell_amount: snipe_lock.strategy.position.token_held as u64,
-                                    token: snipe_lock.mint,
-                                    trade_type: TradeType::Raydium
-                                };
-
-                                sells.push(sell_info);
-        
-                            },
-                            _=> {}
-                        }
-
-                    }
-
-                },
-                RaydiumAmmV4Account::Fees(_) => {}
+                }
+                _ => {},
             }
-        }
-    }
 
+        }
+    }    
+    
     Ok(())
    
 }

@@ -2,7 +2,7 @@ use solana_sdk::pubkey::Pubkey;
 use std::collections::HashMap;
 use super::RaydiumV4PositionProtector;
 use crate::pumpfun::LiquidityPool;
-use std::sync::RwLock;
+use tokio::sync::RwLock;
 
 #[derive(Debug, Clone)]
 pub enum TradeType {

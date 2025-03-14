@@ -34,7 +34,7 @@ pub async fn sell_worker(
                         let mut swap_ixes = Vec::new();
                         for sell in sells.into_iter() {
                             if let Some(raydium_token) = snipes_read.raydium.get(&sell.token) {
-                                let raydium_read = raydium_token.read().unwrap();
+                                let raydium_read = raydium_token.read().await;
 
                                 let is_pc = raydium_read.strategy.pool.is_pc;
 
@@ -107,7 +107,7 @@ pub async fn buy_worker(
                             match buy.trade_type {
                                 crate::utils::TradeType::Raydium =>  {
                                     if let Some(raydium_token) = snipes_read.raydium.get(&buy.token) {
-                                        let raydium_read = raydium_token.read().unwrap();
+                                        let raydium_read = raydium_token.read().await;
         
                                         let is_pc = raydium_read.strategy.pool.is_pc;
                                         let amount_out = raydium_read.strategy.pool.swap(buy.buy_amount, !is_pc).unwrap();
@@ -127,7 +127,7 @@ pub async fn buy_worker(
                                 },
                                 crate::utils::TradeType::Pumpfun => {
                                     if let Some(pumpfun_token) = snipes_read.pumpfun.get(&buy.token) {
-                                        let pumpfun_read = pumpfun_token.read().unwrap();
+                                        let pumpfun_read = pumpfun_token.read().await;
 
                                         let amount_out = pumpfun_read.pool.get_buy_price(buy.buy_amount).unwrap();
 
