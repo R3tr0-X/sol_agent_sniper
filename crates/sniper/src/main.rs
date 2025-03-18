@@ -66,20 +66,25 @@ async fn main() -> eyre::Result<()> {
 
     log::info!("Signer Address: {:?}", signer.pubkey());
 
-    let buy_amount = LAMPORTS_PER_SOL as f64 / config.snipe_setting.buy_amount;
-    let tip = LAMPORTS_PER_SOL as f64 / config.snipe_setting.tip;
+    let buy_amount = LAMPORTS_PER_SOL as f64 * config.snipe_setting.buy_amount;
+    let tip = LAMPORTS_PER_SOL as f64 * config.snipe_setting.tip;
     let sniper_config = Arc::new(SniperConfig{ buy_amount: buy_amount as u64, tip: tip as u64, ape_address: signer.pubkey()});
     let auth_key = Arc::new(auth_keypair());
 
     log::info!("Creating Geysers Requests");
     // subscribe request 
-    let subscribe_request = RequestWithFilters::new()
+    let request_filter = RequestWithFilters::new()
         .set_filter_name(String::from("Progam_Stream"))        
         .add_account_owner(PUMPFUN_PROGRAM.to_string()) 
         .add_account_owner(AMM_PROGRAM.to_string())
         .add_account_owner(MARKET_PROGRAM.to_string())
-        .add_account_owner(spl_token::id().to_string())
-        .subscribe_request().unwrap();
+        .add_account_owner(spl_token::id().to_string()).clone();
+
+    let block_request = request_filter.subscribe_request().unwrap();
+    let account_request = request_filter.account_subscribe_request().unwrap();
+    let tx_request = request_filter.transaction_subscribe_request().unwrap();
+
+    
     
 
     log::info!("creating jito clients");
@@ -111,8 +116,9 @@ async fn main() -> eyre::Result<()> {
    let mut executor = Executor::new(signer.clone(), rpc_client.clone(), sniper_config.clone());
    let mut worker_handles = Vec::new();
 
-   executor.connect_geyser_stream(config.geyser_config.url, config.geyser_config.x_token, Some(subscribe_request), &mut worker_handles)
-        // .start_ws_workers(sub_client, &mut worker_handles)
+   executor.connect_geyser_block_stream(config.geyser_config.url.clone(), config.geyser_config.x_token.clone(), Some(block_request), &mut worker_handles)
+        .start_geyser_tx_stream(config.geyser_config.url.clone(), config.geyser_config.x_token.clone(), Some(tx_request), &mut worker_handles)
+        .start_geyser_account_stream(config.geyser_config.url.clone(), config.geyser_config.x_token.clone(), Some(account_request), &mut worker_handles)
         .start_new_mint_worker(&mut worker_handles)
         .start_buy_sell_workers(&mut worker_handles)
         .start_update_worker(&mut worker_handles)

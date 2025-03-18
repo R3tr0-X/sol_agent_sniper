@@ -45,6 +45,7 @@ spl-associated-token-account.workspace = true
 carbon-core.workspace = true
 
 #others
+dashmap.workspace = true
 arrayref.workspace = true
 base64.workspace = true
 anyhow.workspace = true

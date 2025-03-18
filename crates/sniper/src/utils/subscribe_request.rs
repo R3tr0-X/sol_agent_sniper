@@ -1,21 +1,19 @@
 use geyser_protos::{
     geyser::{
-        CommitmentLevel, SubscribeRequest, SubscribeRequestFilterBlocksMeta, SubscribeRequestFilterTransactions, SubscribeRequestPing
+        CommitmentLevel, SubscribeRequest, SubscribeRequestFilterBlocksMeta, 
+        SubscribeRequestFilterTransactions, SubscribeRequestFilterEntry,
     }, 
-    prelude::{
-        SubscribeRequestFilterAccounts, SubscribeRequestFilterBlocks, 
-        SubscribeRequestFilterEntry, SubscribeRequestFilterSlots, 
-}};
+    prelude::SubscribeRequestFilterAccounts
+};
+
+
 use std::collections::HashMap;
 
 
-//pub type SlotsFilterMap = HashMap<String, SubscribeRequestFilterSlots>;
 pub type AccountFilterMap = HashMap<String, SubscribeRequestFilterAccounts>;
 pub type TransactionsFilterMap = HashMap<String, SubscribeRequestFilterTransactions>;
-pub type TransactionsStatusFilterMap = HashMap<String, SubscribeRequestFilterTransactions>;
-//pub type EntryFilterMap = HashMap<String, SubscribeRequestFilterEntry>;
-pub type BlocksFilterMap = HashMap<String, SubscribeRequestFilterBlocks>;
 pub type BlocksMetaFilterMap = HashMap<String, SubscribeRequestFilterBlocksMeta>;
+
 
 #[derive(Debug, Clone)]
 pub struct RequestWithFilters {
@@ -64,11 +62,47 @@ impl RequestWithFilters {
     &self,
     ) -> anyhow::Result<SubscribeRequest> {
 
+        let commitment = Some(CommitmentLevel::Processed);        
+
+        // block filter 
+        let mut blocks_meta: BlocksMetaFilterMap = HashMap::new();
+        blocks_meta.insert(
+        self.filter_name.clone(), 
+        SubscribeRequestFilterBlocksMeta {}
+        );
+        
+        let subscribe_request = SubscribeRequest {
+            slots: HashMap::new(),
+            accounts:  HashMap::new(),
+            transactions: HashMap::new(),
+            transactions_status: HashMap::new(),
+            entry: HashMap::new(), //entries,
+            blocks: HashMap::new(),
+            blocks_meta,
+            commitment: commitment.map(|x| x as i32),
+            accounts_data_slice: vec![],
+            ping: None,
+            from_slot: None
+        };
+
+        Ok(subscribe_request)
+
+    }
+
+
+
+    pub fn account_subscribe_request(
+        &self
+    ) -> anyhow::Result<SubscribeRequest> 
+    {
+
         let commitment = Some(CommitmentLevel::Processed);
+        let mut filter_name = self.filter_name.clone();
+        filter_name.push_str("accounts");
 
         let mut account_filters: AccountFilterMap = HashMap::new();
         account_filters.insert(
-             self.filter_name.clone(),
+            filter_name,
             SubscribeRequestFilterAccounts {
                 account: vec![],
                 owner: self.accounts_owner.clone(),
@@ -76,59 +110,14 @@ impl RequestWithFilters {
                 nonempty_txn_signature: None,
             },
         );
-    
-        let transaction_filter = SubscribeRequestFilterTransactions {
-            vote: None,
-            failed: None,
-            account_include: vec![],
-            account_exclude: vec![],
-            account_required: self.accounts_owner.clone(),
-            signature: None,
-        };
-    
-        let mut transaction_filters: TransactionsFilterMap = HashMap::new();
-    
-        transaction_filters.insert(self.filter_name.clone(), transaction_filter);
-        
-        let mut transaction_status: TransactionsStatusFilterMap = HashMap::new();
-        transaction_status.insert(
-            self.filter_name.clone(),
-            SubscribeRequestFilterTransactions {
-                vote: None,
-                failed: None,
-                signature: None,
-                account_include: vec![],
-                account_exclude: vec![],
-                account_required: self.accounts_owner.clone(),
-            });           
-                
-        // block filter 
-        let mut blocks_meta: BlocksMetaFilterMap = HashMap::new();
-        blocks_meta.insert(
-        self.filter_name.clone(), 
-        SubscribeRequestFilterBlocksMeta {}
-        );
-              
-
-        let mut blocks: BlocksFilterMap = HashMap::new();
-        blocks.insert(
-            self.filter_name.clone(),
-            SubscribeRequestFilterBlocks {
-                account_include: self.accounts_owner.clone(),
-                include_transactions: Some(true),
-                include_accounts: Some(true),
-                include_entries:  Some(false),
-        });
-            
-        //let ping = Some(SubscribeRequestPing { id: 2 });
 
         let subscribe_request = SubscribeRequest {
             slots: HashMap::new(),
-            accounts:  account_filters,
-            transactions: transaction_filters,
+            accounts: account_filters,
+            transactions: HashMap::new(), //transaction_filters,
             transactions_status: HashMap::new(),
             entry: HashMap::new(), //entries,
-            blocks,
+            blocks: HashMap::new(),
             blocks_meta: HashMap::new(),
             commitment: commitment.map(|x| x as i32),
             accounts_data_slice: vec![],
@@ -140,5 +129,63 @@ impl RequestWithFilters {
 
     }
 
+
+    pub fn transaction_subscribe_request(
+        &self
+    ) -> anyhow::Result<SubscribeRequest> 
+    {
+
+        let commitment = Some(CommitmentLevel::Processed);
+        let mut filter_name = self.filter_name.clone();
+        filter_name.push_str("txns");
+
+
+        let transaction_filter = SubscribeRequestFilterTransactions {
+            vote: Some(false),
+            failed: Some(false),
+            account_include: self.accounts_owner.clone(),
+            account_exclude: vec![],
+            account_required: vec![],
+            signature: None,
+        };
+    
+        let mut transaction_filters: TransactionsFilterMap = HashMap::new();    
+        transaction_filters.insert(self.filter_name.clone(), transaction_filter);
+
+        // let mut entries = HashMap::new();
+        // entries.insert(self.filter_name.clone(), SubscribeRequestFilterEntry {});
+
+        // let mut slots = HashMap::new();
+        // slots.insert(
+        //     self.filter_name.clone(),
+        //     SubscribeRequestFilterSlots {
+        //         filter_by_commitment: Some(false),
+        //         interslot_updates: Some(true),
+        //     },
+        // );
+
+    
+
+        let subscribe_request = SubscribeRequest {
+            slots: HashMap::new(),
+            accounts: HashMap::new(),
+            transactions: transaction_filters.clone(),
+            transactions_status: HashMap::new(),
+            entry: HashMap::new(),
+            blocks: HashMap::new(),
+            blocks_meta: HashMap::new(),
+            commitment: commitment.map(|x| x as i32),
+            accounts_data_slice: vec![],
+            ping: None,
+            from_slot: None
+        };
+
+        Ok(subscribe_request)
+
+    }
+
+
 }
+
+
 

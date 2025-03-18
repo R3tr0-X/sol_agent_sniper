@@ -1,19 +1,54 @@
-use solana_sdk::hash::Hash;
 use solana_sdk::account::Account;
 use solana_sdk::pubkey::Pubkey;
-use std::collections::BTreeMap;
+use dashmap::DashMap;
 
 #[allow(dead_code)]
 
 #[derive(Clone, Debug)]
 pub struct BlockAccountUpdate {
-    pub block_header: Hash,
-    pub accounts_update: BTreeMap<Pubkey, Account>,
+    pub latest_slot: u64,
+    pub account: Account,
 }
 
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct BlockLogs {
-    pub block_hash: Hash,
     pub logs: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct AccountMap {
+    pub accounts: DashMap<Pubkey, BlockAccountUpdate>
+}
+
+
+impl AccountMap {
+
+    pub fn insert_or_update(&self, addr: &Pubkey, account: Account, slot: u64)  {
+
+        self.accounts.entry(*addr)
+        .and_modify(|account_update| {
+            account_update.account = account.clone();
+        }).or_insert(BlockAccountUpdate{ latest_slot: slot, account });
+    }
+
+    pub fn contains(&self, addr: &Pubkey) -> bool {
+        self.accounts.contains_key(addr)
+    }
+
+    pub fn get(&self, addr: &Pubkey, slot: u64) -> Option<Account> {
+       loop {
+            if let Some(account_ref) = self.accounts.get(&addr) {
+                if account_ref.latest_slot <= slot {
+                    return Some(account_ref.account.clone());
+                } else {
+                    continue;
+                }
+            }
+       }
+
+       #[allow(unreachable_code)]
+       None
+    }
+    
 }

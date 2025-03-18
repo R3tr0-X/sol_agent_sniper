@@ -91,6 +91,7 @@ spl-associated-token-account = { version = "6.0.0", features = ["no-entrypoint"]
 carbon-core = { git="https://github.com/R3tr0-X/carbon_stripped.git" }
 
 #others
+dashmap = "6.1.0"
 agave-geyser-plugin-interface = "2.1.0"
 bytes = "1.4.0"
 arrayref = "0.3.6"

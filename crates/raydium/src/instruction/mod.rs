@@ -4,7 +4,7 @@ mod swap_base_in;
 mod swap_base_out;
 
 pub use instructions::{swap_base_in, swap_base_out};
-pub use initialize2::Initialize2;
+pub use initialize2::{Initialize2, Initialize2InstructionAccounts};
 
 use crate::AMM_PROGRAM;
 

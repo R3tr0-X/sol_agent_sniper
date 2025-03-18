@@ -1,10 +1,8 @@
-use std::collections::BTreeMap;
 use std::{collections::HashMap, sync::Arc};
 
 use geyser_protos::geyser::SubscribeRequest;
 use jito::token_authenticator::ClientInterceptor;
 use jito_protos::searcher::searcher_service_client::SearcherServiceClient;
-use solana_client::nonblocking::pubsub_client::PubsubClient;
 use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_sdk::pubkey::Pubkey;
 use tonic::service::interceptor::InterceptedService;
@@ -16,27 +14,24 @@ mod geyser_stream;
 mod update_worker;
 mod buy_sell;
 mod new_mints;
-mod ws_stream;
+mod account_worker;
+mod tx_worker;
 
 
 use solana_sdk::signature::Keypair;
 use solana_sdk::instruction::Instruction;
 use tokio::sync::{Mutex, RwLock};
 use tokio::task::JoinHandle;
-use crate::utils::{BlockAccountUpdate, BlockLogs, Broadcaster, BuyInfo, LatestBlock, SellInfo, Snipes, TxComposeData};
+use crate::utils::{AccountMap, BlockLogs, Broadcaster, BuyInfo, LatestBlock, SellInfo, Snipes, TxComposeData};
 use log::info;
 
 
 pub use geyser_stream::block_stream;
+pub use account_worker::account_stream;
+pub use tx_worker::transanction_stream;
 pub use new_mints::new_mints_worker;
 pub use buy_sell::{buy_worker, sell_worker};
 pub use update_worker::update_worker;
-pub use ws_stream::{ws_block_stream, 
-    raydium_account_worker, openbook_account_worker, 
-    pumpfun_account_worker, token_account_worker
-};
-
-
 pub struct SniperConfig {
     pub buy_amount: u64, 
     pub ape_address: Pubkey,
@@ -50,9 +45,9 @@ pub struct Executor {
     config: Arc<SniperConfig>,
     rpc_client: Arc<RpcClient>,
     snipes: Arc<RwLock<Snipes>>,
+    account_map: Arc<AccountMap>,
     latest_block: Arc<RwLock<LatestBlock>>,
     log_broadcaster: Broadcaster<BlockLogs>,
-    account_broadcaster: Broadcaster<BlockAccountUpdate>,
     instruction_broadcaster: Broadcaster<Vec<Instruction>>,
     sell_broadcaster: Broadcaster<Vec<SellInfo>>,
     buy_broadcaster: Broadcaster<Vec<BuyInfo>>,
@@ -70,7 +65,7 @@ impl Executor {
             snipes: Arc::default(),
             latest_block: Arc::default(),
             log_broadcaster: Broadcaster::new(5),
-            account_broadcaster: Broadcaster::new(5),
+            account_map: Arc::default(),
             instruction_broadcaster: Broadcaster::new(5),
             sell_broadcaster: Broadcaster::new(5),
             buy_broadcaster: Broadcaster::new(5),
@@ -79,24 +74,66 @@ impl Executor {
     }
 
 
-    pub fn connect_geyser_stream(&mut self, geyser_endpoint: String, x_token: Option<String>, request: Option<SubscribeRequest>, 
+    pub fn connect_geyser_block_stream(&mut self, geyser_endpoint: String, x_token: Option<String>, request: Option<SubscribeRequest>, 
         worker_handles: &mut Vec<JoinHandle<anyhow::Result<()>>>
     ) ->  &mut Self {
 
-        info!("Starting Geyser Stream");
+        info!("Starting Geyser Block Streams");
 
         let geyser_handle = tokio::spawn(block_stream(
             geyser_endpoint, 
             x_token, 
             self.latest_block.clone(), 
-            self.log_broadcaster.clone(), 
-            self.instruction_broadcaster.clone(), 
-            self.account_broadcaster.clone(), 
-            request));
+            request)
+        );
 
         worker_handles.push(geyser_handle);
 
         self
+    }
+
+    pub fn start_geyser_tx_stream(&mut self, geyser_endpoint: String, x_token: Option<String>, 
+        request: Option<SubscribeRequest>,
+        worker_handles: &mut Vec<JoinHandle<anyhow::Result<()>>>
+    ) -> &mut Self {
+
+        info!("Starting Geyser Transaction Stream");
+
+        let tx_stream_handler = tokio::spawn(
+            transanction_stream(
+                geyser_endpoint, 
+                x_token, 
+                self.log_broadcaster.clone(), 
+                self.instruction_broadcaster.clone(), 
+                request
+            )
+        );
+
+        worker_handles.push(tx_stream_handler);
+
+        self
+    }
+
+    pub fn start_geyser_account_stream(&mut self, geyser_endpoint: String, x_token: Option<String>, 
+        request: Option<SubscribeRequest>,
+        worker_handles: &mut Vec<JoinHandle<anyhow::Result<()>>>
+    ) -> &mut Self {
+
+        info!("Starting Geyser Account Stream");
+        let account_stream_handler = tokio::spawn(
+            account_stream(
+                geyser_endpoint, 
+                x_token, 
+                self.latest_block.clone(), 
+                self.account_map.clone(), 
+                request
+            )
+        );
+
+        worker_handles.push(account_stream_handler);
+
+        self
+
     }
 
     pub fn start_new_mint_worker(&mut self, worker_handles: &mut Vec<JoinHandle<anyhow::Result<()>>>) -> &mut Self {
@@ -107,7 +144,6 @@ impl Executor {
             self.config.clone(), 
             self.snipes.clone(), 
             self.instruction_broadcaster.clone(), 
-            self.account_broadcaster.clone(), 
             self.buy_broadcaster.clone())
         );
 
@@ -150,7 +186,8 @@ impl Executor {
             self.rpc_client.clone(),
             self.config.clone(), 
             self.snipes.clone(), 
-            self.account_broadcaster.clone(), 
+            self.latest_block.clone(),
+            self.account_map.clone(), 
             self.log_broadcaster.clone(), 
             self.sell_broadcaster.clone(),
             self.buy_broadcaster.clone()
@@ -194,73 +231,6 @@ impl Executor {
 
         worker_handles.push(temporal_handler);
         self
-    }
-    
-
-    pub fn start_ws_workers(&mut self, 
-        sub_client: Arc<PubsubClient>,
-        worker_handles: &mut Vec<JoinHandle<anyhow::Result<()>>>
-    ) -> &mut Self {
-
-        info!("Starting Websocket Stream Worker");
-        let ws_handler = tokio::spawn(
-            ws_block_stream(
-                sub_client.clone(), 
-                self.latest_block.clone(),
-                self.log_broadcaster.clone(),
-                self.instruction_broadcaster.clone(), 
-            )
-        );
-
-        worker_handles.push(ws_handler);
-
-        let accounts_set = Arc::new(Mutex::new(BTreeMap::new()));
-
-        info!("Starting Raydium Accounts Worker");
-        let raydium_handler = tokio::spawn(
-            raydium_account_worker(                
-                self.latest_block.clone(),
-                sub_client.clone(), 
-               accounts_set.clone()
-            )
-        );
-        worker_handles.push(raydium_handler);
-
-        info!("Starting Pumpfun Accounts Worker");
-        let pumpfun_handler = tokio::spawn(
-            pumpfun_account_worker(                
-                self.latest_block.clone(),
-                sub_client.clone(), 
-               accounts_set.clone()
-            )
-        );
-        worker_handles.push(pumpfun_handler);
-
-
-        info!("Starting Openbook Accounts Worker");
-        let open_handler = tokio::spawn(
-            openbook_account_worker(                
-                self.latest_block.clone(),
-                sub_client.clone(), 
-               accounts_set.clone()
-            )
-        );
-        worker_handles.push(open_handler);
-
-        info!("Starting Token Accounts Worker");
-        let token_handler = tokio::spawn(
-            token_account_worker(                
-                self.latest_block.clone(),
-                sub_client.clone(), 
-               accounts_set.clone(),
-               self.account_broadcaster.clone()
-            )
-        );
-        worker_handles.push(token_handler);
-        
-
-        self 
-
     }
         
 }

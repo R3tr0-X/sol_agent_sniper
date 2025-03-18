@@ -8,7 +8,7 @@ mod math;
 mod open_book;
 mod types;
 
-pub use instruction::{decode_raydiumv4_instruction, RaydiumAmmV4Instruction, Initialize2};
+pub use instruction::{decode_raydiumv4_instruction, RaydiumAmmV4Instruction, Initialize2, Initialize2InstructionAccounts};
 pub use account::{AmmInfo, RaydiumAmmV4Account, decode_raydiumv4_account};
 pub use error::AmmError;
 pub use constant::*;

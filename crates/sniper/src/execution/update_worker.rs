@@ -1,14 +1,13 @@
 use anyhow::Ok;
 use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_sdk::program_pack::Pack;
-use solana_sdk::{account::Account, pubkey::Pubkey};
 use tokio::sync::{broadcast::error::RecvError, RwLock};
 use log::error;
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 use raydium::{decode_raydiumv4_account, RaydiumAmmV4Account, get_keys_for_market, get_queue_data};
 use crate::pumpfun::{TRADE_EVENT_SIZE, TradeEvent, LAMPORTS_PER_SOL, decode_pumpfun_account};
 use crate::utils::{
-    BlockAccountUpdate, BlockLogs, Broadcaster, BuyInfo, EventStackFrame, PoolUpdate, SellInfo, Snipes, TradeType
+    AccountMap, BlockLogs, Broadcaster, BuyInfo, EventStackFrame, LatestBlock, PoolUpdate, SellInfo, Snipes, TradeType
 };
 
 use super::SniperConfig;
@@ -19,7 +18,8 @@ pub async fn update_worker(
     rpc_client: Arc<RpcClient>,
     config: Arc<SniperConfig>,
     snipes: Arc<RwLock<Snipes>>,
-    account_channel: Broadcaster<BlockAccountUpdate>,
+    latest_block: Arc<RwLock<LatestBlock>>,
+    account_map: Arc<AccountMap>,
     log_channel: Broadcaster<BlockLogs>,
     sell_channel: Broadcaster<Vec<SellInfo>>,
     buy_channel: Broadcaster<Vec<BuyInfo>>
@@ -28,7 +28,6 @@ pub async fn update_worker(
 
 
     let mut log_rx = log_channel.subscribe().await;
-    let mut account_rx = account_channel.subscribe().await;
 
    
     loop { 
@@ -38,7 +37,9 @@ pub async fn update_worker(
     
         tokio::select! {
             msg = log_rx.recv() => {                
-                let logs: anyhow::Result<BlockLogs, RecvError> = msg;                
+                let logs: anyhow::Result<BlockLogs, RecvError> = msg;     
+
+                let latest_read = latest_block.read().await;           
 
                 // Update Pumpfun Through Logs            
                 if logs.is_ok() {
@@ -49,48 +50,39 @@ pub async fn update_worker(
                         stack_frame.in_frame(log);
                     }
 
+                    pumpfun_update_task(
+                        &account_map,
+                        latest_read.slot,
+                        &stack_frame.return_data, 
+                        &mut buys,
+                        &config,                            
+                        &snipes
+                    ).await.unwrap();
 
-                    let accounts_msg: Result<BlockAccountUpdate, RecvError> = account_rx.recv().await;
-
-                    if accounts_msg.is_ok() {
-                        let accounts = accounts_msg.unwrap().accounts_update;
-
-
-                        pumpfun_update_task(
-                            accounts.clone(),
-                            &stack_frame.return_data, 
-                            &mut buys,
-                            &config,                            
-                            &snipes
-                        ).await.unwrap();
-
-                        stack_frame.clear();
+                    stack_frame.clear();
     
-                        if !buys.is_empty(){
-                            if let Err(e) = buy_channel.send(buys).await {
-                                error!("Sniper sell Tx Broadcast error: {}", e);
-                            }
+                    if !buys.is_empty(){
+                        if let Err(e) = buy_channel.send(buys).await {
+                            error!("Sniper sell Tx Broadcast error: {}", e);
                         }
+                    }
                        
                 
-                        raydiumv4_update_task(
-                            &rpc_client,
-                            accounts, 
-                            &mut sells, 
-                            &snipes
-                        ).await.unwrap();
+                    raydiumv4_update_task(
+                        &account_map, 
+                        latest_read.slot,
+                        &rpc_client,
+                        &mut sells, 
+                        &snipes
+                    ).await.unwrap();
             
 
-                        if !sells.is_empty() {
-                            if let Err(e) = sell_channel.send(sells).await {
-                                error!("Sniper sell Tx Broadcast error: {}", e);
-                            }
+                    if !sells.is_empty() {
+                        if let Err(e) = sell_channel.send(sells).await {
+                            error!("Sniper sell Tx Broadcast error: {}", e);
                         }
-                        
-                     } else {
-                        let e = accounts_msg.unwrap();
-                        log::error!("Account Broadcast Error: {:?}", e);
-                    } 
+                    }
+                     
                  
                 } else {
                     let e = logs.unwrap();
@@ -109,7 +101,8 @@ pub async fn update_worker(
 
 
 pub async fn pumpfun_update_task(
-    mut accounts: BTreeMap<Pubkey, Account>,
+    account_map: &Arc<AccountMap>,
+    slot: u64,
     logs: &Vec<String>,
     buys: &mut Vec<BuyInfo>,
     config: &Arc<SniperConfig>,
@@ -131,7 +124,7 @@ pub async fn pumpfun_update_task(
                     pump_lock.pool.virtual_sol_reserve = trade_event.virtual_sol_reserves;
                     pump_lock.pool.virtual_token_reserve = trade_event.virtual_token_reserves;
 
-                    if let Some(account) = accounts.remove(&pump_lock.mint) {
+                    if let Some(account) = account_map.get(&pump_lock.mint, slot) {
                         if let Some(decoded_account) = decode_pumpfun_account(&account) {
                             match decoded_account {
                                 crate::PumpfunAccount::BondingCurve(bonding_curve) => {
@@ -142,7 +135,7 @@ pub async fn pumpfun_update_task(
                         }
                     }
 
-                    if pump_lock.pool.get_bonding_curve_progress() >= 90 {
+                    if pump_lock.pool.get_bonding_curve_progress() >= 80 {
 
                         let buy_info = BuyInfo{
                             token: trade_event.mint,
@@ -167,8 +160,9 @@ pub async fn pumpfun_update_task(
 
 
 pub async fn raydiumv4_update_task(
+    account_map: &Arc<AccountMap>,
+    slot: u64,
     rpc_client: &Arc<RpcClient>,
-    accounts: BTreeMap<Pubkey, Account>,
     sells: &mut Vec<SellInfo>,
     snipes: &Arc<RwLock<Snipes>>,
 ) -> anyhow::Result<()> {
@@ -185,25 +179,25 @@ pub async fn raydiumv4_update_task(
             match decoded_account {
                 RaydiumAmmV4Account::AmmInfo(pool_state) => {  
                                 
-                    let open_order_account = accounts.get(&pool_state.open_orders);
-                    let market_account = accounts.get(&pool_state.market);
+                    let open_order_account = account_map.get(&pool_state.open_orders, slot).unwrap();
+                    let market_account = account_map.get(&pool_state.market, slot).unwrap();
 
                     let (mut market_pubkeys, open_orders, event_queue_addr) = get_keys_for_market(
                         rpc_client.as_ref(),
                         &pool_state.market,
                         &pool_state.open_orders,
-                        open_order_account,
-                        market_account
+                        Some(&open_order_account),
+                        Some(&market_account),
                     ).await.unwrap();
 
-                    let event_queue_account = accounts.get(&market_pubkeys.event_q);
+                    let event_queue_account = account_map.get(&market_pubkeys.event_q, slot).unwrap();
 
                     get_queue_data(rpc_client.as_ref(), 
                         &mut market_pubkeys, 
                         event_queue_addr, 
                         open_orders, 
                         &pool_state.open_orders,
-                        event_queue_account
+                        Some(&event_queue_account),
                     ).await.unwrap();  
                         
 

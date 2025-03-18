@@ -1,26 +1,22 @@
 use geyser_client::GeyserGrpcClient;
 use geyser_protos::{
     geyser::{SubscribeRequest, SubscribeRequestPing}, 
-    prelude::{subscribe_update::UpdateOneof, SubscribeUpdateAccountInfo}, tonic
+    prelude::subscribe_update::UpdateOneof, tonic
 };
-use geyser_protos::convert_from::create_tx_with_meta;
+
 use futures::{stream::StreamExt, SinkExt};
 use tonic::transport::channel::ClientTlsConfig;
 use log::{error, warn};
-use solana_sdk::{account::Account, hash::Hash, instruction::Instruction, pubkey::Pubkey};
-use crate::utils::{BlockAccountUpdate, BlockLogs, Broadcaster, LatestBlock};
-use carbon_core::transformers::extract_instructions_with_metadata;
+use solana_sdk::hash::Hash;
+use crate::utils::LatestBlock;
 use tokio::sync::RwLock;
-use std::{collections::BTreeMap, str::FromStr, sync::Arc, time::{Duration, Instant}};
+use std::{str::FromStr, sync::Arc, time::Duration};
 
 
 pub async fn block_stream(
     geyser_endpoint: String,
     x_token: Option<String>,
     latest_block: Arc<RwLock<LatestBlock>>,
-    log_broadcaster: Broadcaster<BlockLogs>,
-    instruction_broadcaster: Broadcaster<Vec<Instruction>>,
-    account_broadcaster: Broadcaster<BlockAccountUpdate>,
     request: Option<SubscribeRequest>
 )-> anyhow::Result<()> {
 
@@ -37,12 +33,8 @@ pub async fn block_stream(
     let block = geyser_client.get_latest_blockhash(None).await?;
     log::info!("[ Start Block Number: {} || Start Block Hash: {:?} ]", &block.last_valid_block_height, &block.blockhash);
 
-    let mut now = Instant::now();
-    let mut slot = 0;
-    let mut accounts_update = BTreeMap::new();
-
-        loop {
-            tokio::select! {
+    loop {
+        tokio::select! {
                 result = geyser_client.subscribe_with_request(request.clone()) => {
                     if let  Ok((mut subscribe_tx, mut stream)) = result {
                         while let Some(message) = stream.next().await {
@@ -50,7 +42,6 @@ pub async fn block_stream(
                                 Ok(msg) => {
                                     match msg.update_oneof{
                                         Some(UpdateOneof::BlockMeta(msg)) => {
-
                                             let blockhash = Hash::from_str(msg.blockhash.as_str()).unwrap();
                                             let blocktime = msg.block_time.unwrap().timestamp as u64;
     
@@ -58,133 +49,9 @@ pub async fn block_stream(
     
                                             latest_lock.block_hash = blockhash;
                                             latest_lock.block_number = msg.block_height.unwrap().block_height;
-                                            latest_lock.block_number = blocktime;
-                                            latest_lock.slot = msg.slot as i64;
+                                            latest_lock.block_number = blocktime;   
 
-                                            log::info!("[ Block Number: {} || Block Hash: {:?} ]", &latest_lock.block_number, &latest_lock.block_hash);
-                                            drop(latest_lock);                                       
-
-
-                                        }
-                                        Some(UpdateOneof::Transaction(msg)) => {
-                                            let msg_txn_meta = msg.transaction.unwrap();
-                                            let latest_read = latest_block.read().await;
-                    
-                                            let mut instructions = Vec::new();
-                                            let mut logs = Vec::new();
-                                           
-                                           
-                                            match create_tx_with_meta(msg_txn_meta).unwrap() {
-                                                solana_transaction_status::TransactionWithStatusMeta::Complete(versioned_transaction_with_status_meta) => {
-                                                    let tx_instructions = extract_instructions_with_metadata(
-                                                        &versioned_transaction_with_status_meta.meta,
-                                                        &versioned_transaction_with_status_meta.transaction.message
-                                                    ).unwrap();   
-
-                                                    logs.extend(versioned_transaction_with_status_meta.meta.log_messages.unwrap());
-                                                    instructions.extend(tx_instructions);
-                                                },
-                                                _=> {}
-                                            }             
-
-
-                                            log::info!("[ Instructions Num {} || Logs Num {} ]", &instructions.len(), &logs.len());                                               
-
-                                            if let Err(e) = instruction_broadcaster.send(instructions).await {
-                                                log::error!("Insruction BroadCaster Error | Geyser Stream: {:?}", e);
-                                            } else {
-                                                log::info!("Ix Broadcast");
-                                            }
-                        
-
-                                            if let Err(e) = log_broadcaster.send(BlockLogs{block_hash: latest_read.block_hash, logs }).await {
-                                                log::error!("Log BroadCaster Error | Geyser Stream: {:?}", e);
-                                            } else {
-                                                log::info!("Log Broadcast");
-                                            }                                         
-
-                                        }
-                                        Some(UpdateOneof::Account(msg))=> {                                           
-                                            let msg_account = msg.account.unwrap();
-                                            let latest_read = latest_block.read().await;
-
-                                            
-                                            let arr: [u8; 32] = msg_account.pubkey.clone().try_into().expect("Vec needs to be of length 32");
-                                            let addr = Pubkey::new_from_array(arr);
-                                            let account = convert_account_update(msg_account).unwrap();
-
-                                            if slot < msg.slot {
-                                                accounts_update.insert(addr, account);
-                                            } else {
-                                                slot = msg.slot;
-
-                                                log::info!("[ Accounts Num {} ]", &accounts_update.len());
-                                                if let Err(e) = account_broadcaster.send(BlockAccountUpdate{block_header: latest_read.block_hash, accounts_update: accounts_update.clone() }).await {
-                                                    log::error!("Account BroadCaster Error | Geyser Stream: {:?}", e);
-                                                } else {
-                                                    log::info!("Account Broadcast");
-                                                }    
-                                                accounts_update.clear();                                        
-                                            }
-
-                                        }
-                                        Some(UpdateOneof::Block(msg)) => {
-                                            log::info!("time elapsed: {:?}", now.elapsed());
-                                            now = Instant::now();
-                                            let blockhash = Hash::from_str(msg.blockhash.as_str()).unwrap();
-                                            let blocktime = msg.block_time.unwrap().timestamp as u64;
-    
-                                            let mut latest_lock = latest_block.write().await;
-    
-                                            latest_lock.block_hash = blockhash;
-                                            latest_lock.block_number = msg.block_height.unwrap().block_height;
-                                            latest_lock.block_number = blocktime;
-                                            latest_lock.slot = msg.slot as i64;
-
-                                            let mut instructions = Vec::new();
-                                            let mut logs = Vec::new();
-                                           for tx in msg.transactions.into_iter() {
-                                                   match create_tx_with_meta(tx).unwrap() {
-                                                       solana_transaction_status::TransactionWithStatusMeta::Complete(versioned_transaction_with_status_meta) => {
-                                                           let tx_instructions = extract_instructions_with_metadata(
-                                                               &versioned_transaction_with_status_meta.meta,
-                                                               &versioned_transaction_with_status_meta.transaction.message
-                                                           ).unwrap();   
-
-                                                           logs.extend(versioned_transaction_with_status_meta.meta.log_messages.unwrap());
-                                                           instructions.extend(tx_instructions);
-                                                       },
-                                                       _=> {}
-                                                   };
-                                               }
-
-                                               log::info!("[ Slot: {} || Block Number: {} || Block Hash: {:?} ]", &latest_lock.slot, &latest_lock.block_number, &latest_lock.block_hash);
-
-                                            let accounts_update: BTreeMap<Pubkey, Account> = msg.accounts.clone().into_iter().map(|account|{
-                                                let arr: [u8; 32] = account.pubkey.clone().try_into().expect("Vec needs to be of length 32");
-                                                let addr = Pubkey::new_from_array(arr);
-                                                let account = convert_account_update(account).unwrap();
-                                                (addr, account)
-                                            }).collect::<BTreeMap<_, _>>();
-
-                                            for (pubkey, _account) in accounts_update.iter() {
-                                                log::info!("accounts : {:?}", pubkey);
-                                            }
-
-                                            log::info!("[ Insrustions Num {} ||  Logs Num {} || Accounts Num {}  ]", &instructions.len(), &logs.len(), accounts_update.len());
-                                                                                        
-                                            if let Err(e) = instruction_broadcaster.send(instructions).await {
-                                                log::error!("Insruction BroadCaster Error | Geyser Stream: {:?}", e);
-                                            }                                              
-
-                                            if let Err(e) = log_broadcaster.send(BlockLogs{block_hash: latest_lock.block_hash, logs }).await {
-                                                   log::error!("Log BroadCaster Error | Geyser Stream: {:?}", e);
-                                            }
-
-                                         
-                                            if let Err(e) = account_broadcaster.send(BlockAccountUpdate{block_header: latest_lock.block_hash, accounts_update }).await {
-                                                log::error!("Account BroadCaster Error | Geyser Stream: {:?}", e);
-                                            }
+                                            log::info!("[ Block Hash: {:?} || Slot: {:?} ]", &latest_lock.block_hash, latest_lock.slot);
                                                
                                         }
                                         Some(UpdateOneof::Ping(_)) => {
@@ -227,19 +94,3 @@ pub async fn block_stream(
     Ok(())
 }
 
-
-
-
-
-pub fn convert_account_update(update: SubscribeUpdateAccountInfo) -> Option<Account> {
-
-    let owner: [u8;32] = update.owner.try_into().unwrap();
-
-    Some(Account {
-        lamports: update.lamports,
-        data: update.data,
-        owner: Pubkey::new_from_array(owner),
-        executable: update.executable,
-        rent_epoch: update.rent_epoch,
-    })
-}

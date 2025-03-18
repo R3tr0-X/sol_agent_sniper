@@ -28,7 +28,7 @@ pub enum PumpfunInstruction {
 pub fn decode_pumpfun_instruction(
     instruction: &Instruction,
     ) -> Option<DecodedInstruction<PumpfunInstruction>> {
-        
+                
         carbon_core::try_decode_instructions!(instruction,
             PumpfunInstruction::Create => create::Create,
             PumpfunInstruction::Buy => buy::Buy,
