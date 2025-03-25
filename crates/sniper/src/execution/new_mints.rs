@@ -4,11 +4,10 @@ use tokio::{sync::{RwLock, RwLockWriteGuard}, task::JoinHandle};
 use std::sync::Arc;
 
 use solana_sdk::program_pack::Pack;
-use crate::utils::{
-    AccountMap, LatestBlock, Broadcaster, BuyInfo,
-    PumpFunLateSnipe, RaydiumNewToken, RaydiumV4Position, RaydiumV4PositionProtector, Snipes, TradeType
+use crate::{decode_pumpfun_account, pumpfun, utils::{
+    AccountMap, Broadcaster, BuyInfo, LatestBlock, PumpFunLateSnipe, RaydiumNewToken, RaydiumV4Position, RaydiumV4PositionProtector, Snipes, TradeType
 
-};
+}, CreateInstructionAccounts};
 use arraydeque::ArrayDeque;
 use raydium::{decode_raydiumv4_account, decode_raydiumv4_instruction, get_keys_for_market, get_queue_data, Initialize2, Initialize2InstructionAccounts, RaydiumAmmV4Account, RaydiumAmmV4Instruction, RaydiumV4Pool, SOLC_MINT};
 use crate::pumpfun::{decode_pumpfun_instruction, PumpfunInstruction, LAMPORTS_PER_SOL, Create};
@@ -22,6 +21,8 @@ use super::SniperConfig;
 pub async fn new_mints_worker(
     rpc_client: Arc<RpcClient>,
     config: Arc<SniperConfig>,
+    latest_block: Arc<RwLock<LatestBlock>>,
+    account_map: Arc<AccountMap>,
     snipes: Arc<RwLock<Snipes>>,
     instruction_channel: Broadcaster<Vec<Instruction>>,
     buy_info: Broadcaster<Vec<BuyInfo>>,   
@@ -32,7 +33,7 @@ pub async fn new_mints_worker(
     let mut instruction_rx = instruction_channel.subscribe().await;
 
 
-    let mut raydium_handles: ArrayDeque<JoinHandle<anyhow::Result<()>>, 20, arraydeque::Saturating>  = ArrayDeque::new();
+    let mut handler: ArrayDeque<JoinHandle<anyhow::Result<()>>, 20, arraydeque::Saturating>  = ArrayDeque::new();
 
     loop {
         tokio::select! {
@@ -81,9 +82,11 @@ pub async fn new_mints_worker(
                                         log::info!("New Raydium Migration: {:?}", &raydium_token.mint);
                                         buys.push(buy_info);
 
-                                        let _ = raydium_handles.push_back(
+                                        let _ = handler.push_back(
                                             tokio::spawn(handle_raydium(
                                                 rpc_client.clone(), 
+                                                account_map.clone(),
+                                                latest_block.clone(),
                                                 snipes.clone(), 
                                                 raydium_token, 
                                                 addrs, 
@@ -103,10 +106,8 @@ pub async fn new_mints_worker(
                                 match pumpfun_ix.data {
                                     PumpfunInstruction::Create(_create) => {
                                         log::info!("Pumpfun Create");
+
                                         let accounts_meta = pumpfun_ix.accounts;
-
-                                        let mut snipe_write = snipes.write().await;
-
                                         let addrs = Create::arrange_accounts(&accounts_meta).unwrap();
 
                                         let mut pumpfun_token = PumpFunLateSnipe::default();
@@ -114,9 +115,26 @@ pub async fn new_mints_worker(
                                         pumpfun_token.bonding_curve = addrs.bonding_curve;
                                         pumpfun_token.associated_bonding_curve = addrs.associated_bonding_curve;
 
+                                        let buy_info = BuyInfo {
+                                            buy_amount: config.buy_amount,
+                                            trade_type: TradeType::Pumpfun,
+                                            token: pumpfun_token.mint
+                                        };
+                                        buys.push(buy_info);
 
-                                        log::info!("New Pumpfun Token: {:?}", &pumpfun_token.mint);                                        
-                                        snipe_write.pumpfun.insert(pumpfun_token.mint, pumpfun_token.into());                                    
+                                        log::info!("New Pumpfun Token: {:?}", &pumpfun_token.mint);  
+
+                                        let _ = handler.push_back(
+                                            tokio::spawn(handle_pumpfun(
+                                                rpc_client.clone(), 
+                                                account_map.clone(),
+                                                latest_block.clone(),
+                                                snipes.clone(), 
+                                                pumpfun_token, 
+                                                addrs, 
+
+                                            ))
+                                        );                                    
 
                                     },
                                     _=> { 
@@ -143,9 +161,9 @@ pub async fn new_mints_worker(
                     },
                 }
 
-                if raydium_handles.len() >= 5 {
-                    for _x in 0..raydium_handles.len() {
-                        while let Some(handle) = raydium_handles.pop_front() {
+                if handler.len() >= 5 {
+                    for _x in 0..handler.len() {
+                        while let Some(handle) = handler.pop_front() {
                             let _ = handle.await;
                         }
                     }
@@ -164,6 +182,8 @@ pub async fn new_mints_worker(
 
 pub async fn handle_raydium(
     rpc_client: Arc<RpcClient>,
+    account_map: Arc<AccountMap>,
+    latest_block: Arc<RwLock<LatestBlock>>,
     snipes: Arc<RwLock<Snipes>>,
     mut raydium_token: RaydiumNewToken,
     addrs: Initialize2InstructionAccounts,
@@ -174,7 +194,9 @@ pub async fn handle_raydium(
 
     let pool_account = rpc_client.get_account(&addrs.amm).await.expect("error getting pool state");
 
+
     let mut snipe_write = snipes.write().await;
+
 
     if snipe_write.pumpfun.contains_key(&raydium_token.mint) {
         let pump_token = snipe_write.pumpfun.remove(&raydium_token.mint).unwrap();
@@ -193,6 +215,8 @@ pub async fn handle_raydium(
                 RaydiumAmmV4Account::AmmInfo(pool_state) => {
                     let open_order_account = rpc_client.get_account(&pool_state.open_orders).await.expect("error geting open order state");
                     let market_account = rpc_client.get_account(&pool_state.market).await.expect("eror getting market state");
+                    let pc_data = rpc_client.get_account(&pool_state.pc_vault).await.expect("error pd data");
+                    let coin_data  = rpc_client.get_account(&pool_state.coin_vault).await.expect("error coin data");
 
                     let (mut market_pubkeys, open_orders, event_queue_addr) = get_keys_for_market(
                         rpc_client.as_ref(),
@@ -202,7 +226,12 @@ pub async fn handle_raydium(
                         Some(&market_account)
                     ).await.unwrap();
 
+                    let mut latest_lock = latest_block.write().await;
+                   
+
+
                     let event_queue_account = rpc_client.get_account(&market_pubkeys.event_q).await.expect("error geting queue states");
+
 
                     get_queue_data(
                         rpc_client.as_ref(), 
@@ -213,11 +242,21 @@ pub async fn handle_raydium(
                         Some(&event_queue_account)
                     ).await.unwrap();  
 
-
-                    let pc_data = rpc_client.get_account(&pool_state.pc_vault).await?;
-                    let coin_data  = rpc_client.get_account(&pool_state.coin_vault).await?;
                     pool.pc_mint_amount = spl_token::state::Account::unpack(&pc_data.data)?.amount;
                     pool.coin_mint_amount = spl_token::state::Account::unpack(&coin_data.data)?.amount;
+
+
+                    // *****************************//
+                    // Inserting Relevant Accounts //
+                    // ***************************//
+                    account_map.insert_or_update(&pool.pool_addr, pool_account.clone(), latest_lock.slot);
+                    account_map.insert_or_update(&pool.pool_state.open_orders, open_order_account, latest_lock.slot);
+                    account_map.insert_or_update(&pool.pool_state.market, market_account, latest_lock.slot);
+                    account_map.insert_or_update(&pool.market_keys.event_q, event_queue_account, latest_lock.slot);
+                    account_map.insert_or_update(&pool.pool_state.pc_vault, pc_data, latest_lock.slot);
+                    account_map.insert_or_update(&pool.pool_state.coin_vault, coin_data, latest_lock.slot);                
+
+                    
                     
 
 
@@ -242,6 +281,8 @@ pub async fn handle_raydium(
 
                     raydium_token.strategy = strategy;
 
+
+                    
                     log::info!("New Raydium Migration: {:?}", &raydium_token.mint);
                     snipe_write.raydium.insert(raydium_token.mint, raydium_token.into());
                     drop(snipe_write);
@@ -288,6 +329,19 @@ pub async fn handle_raydium(
                     pool.pc_mint_amount = spl_token::state::Account::unpack(&pc_data.data)?.amount;
                     pool.coin_mint_amount = spl_token::state::Account::unpack(&coin_data.data)?.amount;
 
+                    let latest_lock = latest_block.write().await;
+
+
+                    // *****************************//
+                    // Inserting Relevant Accounts //
+                    // ***************************//
+                    account_map.insert_or_update(&pool.pool_addr, pool_account.clone(), latest_lock.slot);
+                    account_map.insert_or_update(&pool.pool_state.open_orders, open_order_account, latest_lock.slot);
+                    account_map.insert_or_update(&pool.pool_state.market, market_account, latest_lock.slot);
+                    account_map.insert_or_update(&pool.market_keys.event_q, event_queue_account, latest_lock.slot);
+                    account_map.insert_or_update(&pool.pool_state.pc_vault, pc_data, latest_lock.slot);
+                    account_map.insert_or_update(&pool.pool_state.coin_vault, coin_data, latest_lock.slot);
+
 
                     pool.update(pool_state, market_pubkeys);
 
@@ -323,4 +377,48 @@ pub async fn handle_raydium(
     }
 
     Ok(())
+}
+
+
+
+pub async fn handle_pumpfun(
+    rpc_client: Arc<RpcClient>,
+    account_map: Arc<AccountMap>,
+    latest_block: Arc<RwLock<LatestBlock>>,
+    snipes: Arc<RwLock<Snipes>>,
+    mut pumpfun_token: PumpFunLateSnipe,
+    addrs: CreateInstructionAccounts,
+) -> anyhow::Result<()> {
+
+    let bonding_curve_account = rpc_client.get_account(&addrs.bonding_curve).await.expect("error getting pool state");
+
+    let mut snipe_write = snipes.write().await;
+
+
+    if !snipe_write.pumpfun.contains_key(&pumpfun_token.mint) {        
+        if let Some(decoded_account) = decode_pumpfun_account(&bonding_curve_account) { 
+            match decoded_account {
+                crate::PumpfunAccount::BondingCurve(bonding_curve) => {
+                    pumpfun_token.pool.virtual_sol_reserve = bonding_curve.virtual_sol_reserves;
+                    pumpfun_token.pool.virtual_token_reserve = bonding_curve.virtual_token_reserves;
+                    pumpfun_token.pool.sol_reserve = bonding_curve.real_sol_reserves;
+                    pumpfun_token.pool.token_reserve = bonding_curve.real_token_reserves;
+
+                    let latest_lock = latest_block.write().await;
+
+                    // *****************************//
+                    // Inserting Relevant Accounts //
+                    // ***************************//
+                    account_map.insert_or_update(&pumpfun_token.bonding_curve, bonding_curve_account, latest_lock.slot);
+
+                    // Insert New Pumpfun Token //
+                    snipe_write.pumpfun.insert(pumpfun_token.mint, pumpfun_token.into()).unwrap();
+                },
+            }
+        }
+        
+    }
+
+    Ok(())
+
 }

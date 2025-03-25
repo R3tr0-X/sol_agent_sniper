@@ -201,8 +201,8 @@ pub async fn raydiumv4_update_task(
                     ).await.unwrap();  
                         
 
-                    let pc_data = rpc_client.get_account(&pool_state.pc_vault).await.expect("error pd data");
-                    let coin_data  = rpc_client.get_account(&pool_state.coin_vault).await.expect("error coin data");
+                    let pc_data = account_map.get(&pool_state.pc_vault, slot).expect("error pd data");
+                    let coin_data  = account_map.get(&pool_state.coin_vault, slot).expect("error coin data");
                     let pc_mint_amount = spl_token::state::Account::unpack(&pc_data.data).unwrap().amount;
                     let coin_mint_amount = spl_token::state::Account::unpack(&coin_data.data).unwrap().amount;
 

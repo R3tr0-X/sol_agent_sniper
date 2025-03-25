@@ -15,7 +15,6 @@ use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_sdk::{signature::Keypair, signer::Signer};
 use std::{collections::HashMap, sync::Arc};
 use spl_token;
-use solana_pubsub_client::nonblocking::pubsub_client::PubsubClient;
 
 
 
@@ -62,7 +61,7 @@ async fn main() -> eyre::Result<()> {
     
     let signer = Arc::new(Keypair::from_base58_string(&config.ape_wallet.pk));
     let rpc_client = Arc::new(RpcClient::new(config.rpc_config.url));
-    let sub_client = Arc::new(PubsubClient::new(&config.ws_config.url).await.unwrap());
+    // let sub_client = Arc::new(PubsubClient::new(&config.ws_config.url).await.unwrap());
 
     log::info!("Signer Address: {:?}", signer.pubkey());
 

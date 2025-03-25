@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use solana_sdk::account::Account;
 use solana_sdk::pubkey::Pubkey;
 use dashmap::DashMap;
@@ -37,12 +39,21 @@ impl AccountMap {
     }
 
     pub fn get(&self, addr: &Pubkey, slot: u64) -> Option<Account> {
+    
+         let mut count = 0;
        loop {
             if let Some(account_ref) = self.accounts.get(&addr) {
-                if account_ref.latest_slot <= slot {
+                if account_ref.latest_slot >= slot {
                     return Some(account_ref.account.clone());
-                } else {
+                } else {                   
+                    if count <= 15 {
+                        return Some(account_ref.account.clone());
+                    }
+
+                    count += 1;
+                    std::thread::sleep(Duration::from_micros(100));
                     continue;
+                   
                 }
             }
        }
