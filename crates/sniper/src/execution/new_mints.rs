@@ -2,7 +2,7 @@ use carbon_core::deserialize::ArrangeAccounts;
 use solana_client::nonblocking::rpc_client::RpcClient;
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use solana_sdk::program_pack::Pack;
 use crate::{decode_pumpfun_account, utils::{
@@ -158,7 +158,7 @@ pub async fn new_mints_worker(
 
                     },
                     Err(e) => {
-                        log::error!("Error Instruction Starvation New Mint Worker: {:?}", e);
+                        log::debug!("Error Instruction Starvation New Mint Worker: {:?}", e);
                     },
                 }
 
@@ -193,6 +193,7 @@ pub async fn handle_raydium(
 
 ) -> anyhow::Result<()> {
 
+    let _ = tokio::time::sleep(Duration::from_secs(1));
     let pool_account = rpc_client.get_account(&addrs.amm).await.expect("error getting pool state");
 
 
@@ -390,6 +391,7 @@ pub async fn handle_pumpfun(
     addrs: CreateInstructionAccounts,
 ) -> anyhow::Result<()> {
 
+    let _ = tokio::time::sleep(Duration::from_secs(1));
     let bonding_curve_account = rpc_client.get_account(&addrs.bonding_curve).await.expect("error getting pool state");
 
     let mut snipe_write = snipes.write().await;
