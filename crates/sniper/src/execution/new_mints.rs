@@ -106,7 +106,7 @@ pub async fn new_mints_worker(
                            if let Some(pumpfun_ix) = decode_pumpfun_instruction(&instruction)  {
                                 match pumpfun_ix.data {
                                     PumpfunInstruction::Create(_create) => {
-                                        log::info!("Pumpfun Create");
+                                        log::info!("New Pumpfun Create");
 
                                         let accounts_meta = pumpfun_ix.accounts;
                                         let addrs = Create::arrange_accounts(&accounts_meta).unwrap();
@@ -147,7 +147,7 @@ pub async fn new_mints_worker(
                           count += 1;
                         }
 
-                        log::info!("Instruction Processed: {:?}", &count);
+                        log::debug!("Instruction Processed: {:?}", &count);
 
                         if !buys.is_empty(){
                             if let Err(e) = buy_info.send(buys).await {

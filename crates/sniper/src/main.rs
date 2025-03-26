@@ -46,8 +46,8 @@ async fn main() -> eyre::Result<()> {
     .level(log::LevelFilter::Info)
     .level_for("sol-agent-sniper::execution::geyser_stream::block_stream", LevelFilter::Info)
     .level_for("sol-agent-sniper::execution::new_mints::new_mints_worker", LevelFilter::Info)
-    .level_for("sol-agent-sniper::Executor", LevelFilter::Info)
-    .level_for("jito::get_searcher_client", LevelFilter::Info)
+    .level_for("sol-agent-sniper::broadcast::jito", LevelFilter::Info)
+    .level_for("sol-agent-sniper::broadcast::temporal", LevelFilter::Info)
     .apply()?;
 
 

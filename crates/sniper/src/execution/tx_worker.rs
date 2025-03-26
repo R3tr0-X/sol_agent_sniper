@@ -7,7 +7,6 @@ use geyser_protos::convert_from::create_tx_with_meta;
 use futures::{stream::StreamExt, SinkExt};
 use tonic::transport::channel::ClientTlsConfig;
 use log::{error, warn};
-use solana_sdk::instruction::Instruction;
 use crate::utils::{BlockTxLogs, Broadcaster};
 use carbon_core::transformers::extract_instructions_with_metadata;
 use std::time::Duration;
@@ -51,7 +50,7 @@ pub async fn transanction_stream(
 
                                                 let logs = versioned_transaction_with_status_meta.meta.log_messages.unwrap();
 
-                                                log::info!("[  Tx Instructions {} || Tx Logs {} ]", &tx_instructions.len(), &logs.len());
+                                                log::debug!("[  Tx Instructions {} || Tx Logs {} ]", &tx_instructions.len(), &logs.len());
 
                                                 if let Err(e) = tx_log_broadcaster.send(BlockTxLogs{txns: tx_instructions,logs }).await {
                                                     log::error!("Insruction BroadCaster Error | Geyser Stream: {:?}", e);
