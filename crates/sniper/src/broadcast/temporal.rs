@@ -36,7 +36,7 @@ async fn broadcast_task(
 
     match client.send_transaction(tx.as_ref()).await {
         Ok(result) => {
-            info!("bundle broadcasted on {} network: {}", client_name, result);
+            debug!("bundle broadcasted on {} network: {}", client_name, result);
         },
         Err(e) => {
             debug!("bundle error: {}", e);
@@ -95,10 +95,8 @@ pub async fn temporal_broadcaster_worker(
                                              
                         }
 
-                               
-                                                     
-                            
-                        
+                        info!(" ✅ bundle broadcasted to All Temporal Regions");
+ 
                     }
                     Err(e)=>{
                         error!("rpc broadcaster_worker {}", e)

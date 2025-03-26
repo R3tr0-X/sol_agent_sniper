@@ -52,7 +52,6 @@ fn generate_tip_accounts() -> Vec<Pubkey> {
 
 async fn broadcast_task(
     rpc_client: Arc<RpcClient>,
-    region: String,
     txns: Arc<Vec<VersionedTransaction>>,   
     client: Arc<Mutex<SearcherServiceClient<InterceptedService<Channel, ClientInterceptor>>>>,
 ) -> Result<()>
@@ -60,8 +59,7 @@ async fn broadcast_task(
 
     let searcher_client = client.lock().await;
 
-
-    info!("bundle broadcasted on {}", region);
+   
     // -------------------Sending Bundle---------------------------------------
     match send_bundle_with_confirmation(
         txns.as_ref(),
@@ -119,12 +117,13 @@ pub async fn jito_broadcaster_worker(
                             txns_clone = txns.drain(..).collect();
                             let txn_ref = Arc::new(txns_clone);
                              
-                            for (region, client) in clients.iter() {
+                            for (_region, client) in clients.iter() {
                                 let client = client.clone();
                                 tokio::task::spawn(
-                                    broadcast_task(rpc_client.clone(), region.clone(), txn_ref.clone(),  client.clone())
+                                    broadcast_task(rpc_client.clone(), txn_ref.clone(),  client.clone())
                                 );
-                            }    
+                            }  
+                            info!(" ✅ bundle broadcasted to Jito Regions");  
 
                             now = Instant::now();      
                         

@@ -106,7 +106,7 @@ pub async fn new_mints_worker(
                            if let Some(pumpfun_ix) = decode_pumpfun_instruction(&instruction)  {
                                 match pumpfun_ix.data {
                                     PumpfunInstruction::Create(_create) => {
-                                        log::info!("New Pumpfun Create");
+                                        log::info!("New Pumpfun Create 🔥");
 
                                         let accounts_meta = pumpfun_ix.accounts;
                                         let addrs = Create::arrange_accounts(&accounts_meta).unwrap();
@@ -123,7 +123,7 @@ pub async fn new_mints_worker(
                                         };
                                         buys.push(buy_info);
 
-                                        log::info!("New Pumpfun Token: {:?}", &pumpfun_token.mint);  
+                                        log::info!("🔥 New Pumpfun Token: {:?}", &pumpfun_token.mint);  
 
                                         let _ = handler.push_back(
                                             tokio::spawn(handle_pumpfun(
