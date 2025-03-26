@@ -193,7 +193,7 @@ pub async fn handle_raydium(
 
 ) -> anyhow::Result<()> {
 
-    let _ = tokio::time::sleep(Duration::from_secs(1));
+    let _ = tokio::time::sleep(Duration::from_secs(3));
     let pool_account = rpc_client.get_account(&addrs.amm).await.expect("error getting pool state");
 
 
@@ -391,7 +391,7 @@ pub async fn handle_pumpfun(
     addrs: CreateInstructionAccounts,
 ) -> anyhow::Result<()> {
 
-    let _ = tokio::time::sleep(Duration::from_secs(1));
+    let _ = tokio::time::sleep(Duration::from_secs(3));
     let bonding_curve_account = rpc_client.get_account(&addrs.bonding_curve).await.expect("error getting pool state");
 
     let mut snipe_write = snipes.write().await;
