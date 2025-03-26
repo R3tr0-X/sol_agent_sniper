@@ -19,10 +19,9 @@ mod tx_worker;
 
 
 use solana_sdk::signature::Keypair;
-use solana_sdk::instruction::Instruction;
 use tokio::sync::{Mutex, RwLock};
 use tokio::task::JoinHandle;
-use crate::utils::{AccountMap, BlockLogs, Broadcaster, BuyInfo, LatestBlock, SellInfo, Snipes, TxComposeData};
+use crate::utils::{AccountMap, BlockTxLogs, Broadcaster, BuyInfo, LatestBlock, SellInfo, Snipes, TxComposeData};
 use log::info;
 
 
@@ -47,8 +46,7 @@ pub struct Executor {
     snipes: Arc<RwLock<Snipes>>,
     account_map: Arc<AccountMap>,
     latest_block: Arc<RwLock<LatestBlock>>,
-    log_broadcaster: Broadcaster<BlockLogs>,
-    instruction_broadcaster: Broadcaster<Vec<Instruction>>,
+    tx_log_broadcaster: Broadcaster<BlockTxLogs>,
     sell_broadcaster: Broadcaster<Vec<SellInfo>>,
     buy_broadcaster: Broadcaster<Vec<BuyInfo>>,
     tx_compose_broadcaster: Broadcaster<TxComposeData>,
@@ -64,9 +62,8 @@ impl Executor {
             config,
             snipes: Arc::default(),
             latest_block: Arc::default(),
-            log_broadcaster: Broadcaster::new(5),
+            tx_log_broadcaster: Broadcaster::new(5),
             account_map: Arc::default(),
-            instruction_broadcaster: Broadcaster::new(5),
             sell_broadcaster: Broadcaster::new(5),
             buy_broadcaster: Broadcaster::new(5),
             tx_compose_broadcaster: Broadcaster::new(5),
@@ -103,8 +100,7 @@ impl Executor {
             transanction_stream(
                 geyser_endpoint, 
                 x_token, 
-                self.log_broadcaster.clone(), 
-                self.instruction_broadcaster.clone(), 
+                self.tx_log_broadcaster.clone(), 
                 request
             )
         );
@@ -145,7 +141,7 @@ impl Executor {
             self.latest_block.clone(),
             self.account_map.clone(),
             self.snipes.clone(), 
-            self.instruction_broadcaster.clone(), 
+            self.tx_log_broadcaster.clone(),
             self.buy_broadcaster.clone())
         );
 
@@ -190,7 +186,7 @@ impl Executor {
             self.snipes.clone(), 
             self.latest_block.clone(),
             self.account_map.clone(), 
-            self.log_broadcaster.clone(), 
+            self.tx_log_broadcaster.clone(), 
             self.sell_broadcaster.clone(),
             self.buy_broadcaster.clone()
         ));

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use raydium::{decode_raydiumv4_account, RaydiumAmmV4Account, get_keys_for_market, get_queue_data};
 use crate::pumpfun::{TRADE_EVENT_SIZE, TradeEvent, LAMPORTS_PER_SOL, decode_pumpfun_account};
 use crate::utils::{
-    AccountMap, BlockLogs, Broadcaster, BuyInfo, EventStackFrame, LatestBlock, PoolUpdate, SellInfo, Snipes, TradeType
+    AccountMap, BlockTxLogs, Broadcaster, BuyInfo, EventStackFrame, LatestBlock, PoolUpdate, SellInfo, Snipes, TradeType
 };
 
 use super::SniperConfig;
@@ -20,14 +20,14 @@ pub async fn update_worker(
     snipes: Arc<RwLock<Snipes>>,
     latest_block: Arc<RwLock<LatestBlock>>,
     account_map: Arc<AccountMap>,
-    log_channel: Broadcaster<BlockLogs>,
+    tx_log_channel: Broadcaster<BlockTxLogs>,
     sell_channel: Broadcaster<Vec<SellInfo>>,
     buy_channel: Broadcaster<Vec<BuyInfo>>
 ) -> anyhow::Result<()> {
     
 
 
-    let mut log_rx = log_channel.subscribe().await;
+    let mut tx_log_rx = tx_log_channel.subscribe().await;
 
    
     loop { 
@@ -36,14 +36,14 @@ pub async fn update_worker(
         let mut sells = Vec::new();
     
         tokio::select! {
-            msg = log_rx.recv() => {                
-                let logs: anyhow::Result<BlockLogs, RecvError> = msg;     
+            msg = tx_log_rx.recv() => {                
+                let tx_logs: anyhow::Result<BlockTxLogs, RecvError> = msg;     
 
-                let latest_read = latest_block.read().await;           
+                let latest_read = latest_block.read().await;  
 
                 // Update Pumpfun Through Logs            
-                if logs.is_ok() {
-                    let logs = logs.unwrap().logs;
+                if tx_logs.is_ok() {
+                    let logs = tx_logs.unwrap().logs;
                     let mut stack_frame = EventStackFrame::new();
 
                     for log in logs.into_iter() {
@@ -85,7 +85,7 @@ pub async fn update_worker(
                      
                  
                 } else {
-                    let e = logs.unwrap();
+                    let e = tx_logs.unwrap();
                     log::error!("Error BlockLogs Update worker: {:?}", e);
                 }
                     

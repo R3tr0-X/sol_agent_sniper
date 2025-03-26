@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use solana_sdk::account::Account;
 use solana_sdk::pubkey::Pubkey;
+use solana_sdk::instruction::Instruction;
 use dashmap::DashMap;
 
 #[allow(dead_code)]
@@ -14,7 +15,8 @@ pub struct BlockAccountUpdate {
 
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
-pub struct BlockLogs {
+pub struct BlockTxLogs {
+    pub txns: Vec<Instruction>,
     pub logs: Vec<String>,
 }
 

@@ -1,18 +1,17 @@
 use carbon_core::deserialize::ArrangeAccounts;
 use solana_client::nonblocking::rpc_client::RpcClient;
-use tokio::{sync::{RwLock, RwLockWriteGuard}, task::JoinHandle};
+use tokio::sync::RwLock;
+use tokio::task::JoinHandle;
 use std::sync::Arc;
 
 use solana_sdk::program_pack::Pack;
-use crate::{decode_pumpfun_account, pumpfun, utils::{
-    AccountMap, Broadcaster, BuyInfo, LatestBlock, PumpFunLateSnipe, RaydiumNewToken, RaydiumV4Position, RaydiumV4PositionProtector, Snipes, TradeType
+use crate::{decode_pumpfun_account, utils::{
+    AccountMap, BlockTxLogs, Broadcaster, BuyInfo, LatestBlock, PumpFunLateSnipe, RaydiumNewToken, RaydiumV4Position, RaydiumV4PositionProtector, Snipes, TradeType
 
 }, CreateInstructionAccounts};
 use arraydeque::ArrayDeque;
 use raydium::{decode_raydiumv4_account, decode_raydiumv4_instruction, get_keys_for_market, get_queue_data, Initialize2, Initialize2InstructionAccounts, RaydiumAmmV4Account, RaydiumAmmV4Instruction, RaydiumV4Pool, SOLC_MINT};
 use crate::pumpfun::{decode_pumpfun_instruction, PumpfunInstruction, LAMPORTS_PER_SOL, Create};
-use solana_sdk::instruction::Instruction;
-
 use super::SniperConfig;
 
 
@@ -24,7 +23,7 @@ pub async fn new_mints_worker(
     latest_block: Arc<RwLock<LatestBlock>>,
     account_map: Arc<AccountMap>,
     snipes: Arc<RwLock<Snipes>>,
-    instruction_channel: Broadcaster<Vec<Instruction>>,
+    instruction_channel: Broadcaster<BlockTxLogs>,
     buy_info: Broadcaster<Vec<BuyInfo>>,   
 
 ) -> anyhow::Result<()>
@@ -43,6 +42,8 @@ pub async fn new_mints_worker(
                 
                 match instructions {
                     Ok(instructions) => {
+                        
+                        let instructions = instructions.txns;
 
                         let mut buys = Vec::new();
                         let mut count = 0;
@@ -226,8 +227,7 @@ pub async fn handle_raydium(
                         Some(&market_account)
                     ).await.unwrap();
 
-                    let mut latest_lock = latest_block.write().await;
-                   
+                    let latest_lock = latest_block.write().await;                   
 
 
                     let event_queue_account = rpc_client.get_account(&market_pubkeys.event_q).await.expect("error geting queue states");

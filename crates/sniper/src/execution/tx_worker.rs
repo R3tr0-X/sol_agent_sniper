@@ -8,15 +8,14 @@ use futures::{stream::StreamExt, SinkExt};
 use tonic::transport::channel::ClientTlsConfig;
 use log::{error, warn};
 use solana_sdk::instruction::Instruction;
-use crate::utils::{BlockLogs, Broadcaster};
+use crate::utils::{BlockTxLogs, Broadcaster};
 use carbon_core::transformers::extract_instructions_with_metadata;
 use std::time::Duration;
 
 pub async fn transanction_stream(
     geyser_endpoint: String,
     x_token: Option<String>,
-    log_broadcaster: Broadcaster<BlockLogs>,
-    instruction_broadcaster: Broadcaster<Vec<Instruction>>,
+    tx_log_broadcaster: Broadcaster<BlockTxLogs>,
     request: Option<SubscribeRequest>
 )-> anyhow::Result<()> {
 
@@ -54,14 +53,10 @@ pub async fn transanction_stream(
 
                                                 log::info!("[  Tx Instructions {} || Tx Logs {} ]", &tx_instructions.len(), &logs.len());
 
-                                                if let Err(e) = instruction_broadcaster.send(tx_instructions).await {
+                                                if let Err(e) = tx_log_broadcaster.send(BlockTxLogs{txns: tx_instructions,logs }).await {
                                                     log::error!("Insruction BroadCaster Error | Geyser Stream: {:?}", e);
                                                 }                             
-    
-                                                if let Err(e) = log_broadcaster.send(BlockLogs{ logs }).await {
-                                                    log::error!("Log BroadCaster Error | Geyser Stream: {:?}", e);
-                                                } 
-                                                
+                                                    
                                                 },
                                                 _=> {}
                                             }             
