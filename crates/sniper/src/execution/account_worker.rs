@@ -51,13 +51,20 @@ pub async fn account_stream(
                                             let addr = Pubkey::new_from_array(arr);
                                             let account = convert_account_update(msg_account).unwrap();
 
-                                            account_map.insert_or_update(&addr, account, msg.slot);
-
+                                            if account_map.contains(&addr) {
+                                                account_map.insert_or_update(&addr, account, msg.slot);
+                                            } else {
+                                                account_map.cache_insert(&addr, account, msg.slot);
+                                            }
+                                           
                                             if msg.slot > slot {                                            
                                                 let mut latest_write = latest_block.write().await;
                                                 latest_write.slot = msg.slot;
                                                 drop(latest_write);
                                                 slot = msg.slot;
+                                                
+                                                let _ = tokio::time::sleep(Duration::from_micros(10));
+                                                account_map.cache.clear();
                                                 log::info!("[ New Slot: {:?} || Time Elapsed: {:?} ]", &slot, now.elapsed());  
                                                 now = Instant::now()                                                                                
                                             }

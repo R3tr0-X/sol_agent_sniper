@@ -136,13 +136,14 @@ pub async fn pumpfun_update_task(
                     }
 
                     if pump_lock.pool.get_bonding_curve_progress() >= 80 {
-
                         let buy_info = BuyInfo{
                             token: trade_event.mint,
                             buy_amount: config.buy_amount,
                             trade_type: TradeType::Pumpfun,
                         };
 
+                        pump_lock.token_bought = pump_lock.pool.get_buy_price(config.buy_amount).expect("error pumpfun buy token out") as u64;
+                        pump_lock.amount_in_sol = config.buy_amount;
                         buys.push(buy_info);
                     } 
                         

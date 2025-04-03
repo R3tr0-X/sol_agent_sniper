@@ -22,6 +22,7 @@ pub struct BlockTxLogs {
 
 #[derive(Default)]
 pub struct AccountMap {
+    pub cache: DashMap<Pubkey, BlockAccountUpdate>,
     pub accounts: DashMap<Pubkey, BlockAccountUpdate>
 }
 
@@ -42,7 +43,7 @@ impl AccountMap {
 
     pub fn get(&self, addr: &Pubkey, slot: u64) -> Option<Account> {
     
-         let mut count = 0;
+       let mut count = 0;
        loop {
             if let Some(account_ref) = self.accounts.get(&addr) {
                 if account_ref.latest_slot >= slot {
@@ -53,7 +54,7 @@ impl AccountMap {
                     }
 
                     count += 1;
-                    std::thread::sleep(Duration::from_micros(100));
+                    std::thread::sleep(Duration::from_micros(50));
                     continue;
                    
                 }
@@ -62,6 +63,34 @@ impl AccountMap {
 
        #[allow(unreachable_code)]
        None
+    }
+
+    pub fn cache_insert(&self, addr: &Pubkey, account: Account, slot: u64) {
+        self.cache.entry(*addr)
+        .and_modify(|account_update| {
+            account_update.account = account.clone();
+        }).or_insert(BlockAccountUpdate{ latest_slot: slot, account });
+    }
+
+    pub fn cache_get(&self, addr: &Pubkey) -> Option<Account> {
+        let mut count = 0;
+        loop {
+            if let Some(account_ref) = self.cache.get(&addr) {
+                self.accounts.insert(*addr, account_ref.clone());
+
+                return Some(account_ref.account.clone());
+                   
+            } else {
+                count += 1;
+                std::thread::sleep(Duration::from_micros(10));
+                if count >= 10 {
+                    break;
+                }
+                continue;
+            }
+        }
+
+        None    
     }
     
 }

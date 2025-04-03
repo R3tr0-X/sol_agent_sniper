@@ -123,7 +123,7 @@ pub async fn jito_broadcaster_worker(
                                     broadcast_task(rpc_client.clone(), txn_ref.clone(),  client.clone())
                                 );
                             }  
-                            info!(" ✅ bundle broadcasted to Jito Regions");  
+                            info!(" ✅ bundle broadcasted to All Jito Regions");  
 
                             now = Instant::now();      
                         

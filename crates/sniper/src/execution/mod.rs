@@ -138,7 +138,6 @@ impl Executor {
         let new_mint_handle = tokio::spawn(new_mints_worker(
             self.rpc_client.clone(), 
             self.config.clone(), 
-            self.latest_block.clone(),
             self.account_map.clone(),
             self.snipes.clone(), 
             self.tx_log_broadcaster.clone(),

@@ -9,7 +9,7 @@ url = "wss://cockfights-inchworm-hhoiorlful-dedicated.helius-rpc.com?api-key=450
 
 
 [geyser_config]
-url = "https://cockfights-inchworm-hhoiorlful-dedicated-lb.helius-rpc.com:2053"
+url = "https://solana-yellowstone-grpc.publicnode.com:443"
 #"https://solana-yellowstone-grpc.publicnode.com:443"
 #"https://cockfights-inchworm-hhoiorlful-dedicated-lb.helius-rpc.com:2053"
 x_token = "b458b216-b7b5-4d30-b92e-8d3d7004d79b"  #uncomment if you have api keys

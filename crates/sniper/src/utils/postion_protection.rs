@@ -23,7 +23,7 @@ pub struct RaydiumV4Position {
     pub target_price: f64,
     pub realized_pnl: f64,
     pub unrealized_pnl: f32,
-    pub highest_token_pct: f32, 
+    pub highest_token_pct: f32,
     pub stop_loss: f32,
 }
 
@@ -97,53 +97,18 @@ impl RaydiumV4PositionProtector {
     pub fn check_positions(&self) -> PositionAction {
         
         // Hard Stop Loss Protection
-        if self.position.stop_loss >= self.config.hard_stop_loss {  
+        if self.position.stop_loss <= self.config.hard_stop_loss {  
             log::info!("hard exit");            
             return PositionAction::EmergencyExit;
-
         }
 
         // Reduce Position when market is going against us 
-        if self.position.stop_loss >= self.config.soft_stop_loss {     
-            if self.position.current_price >= self.position.entry_price  { 
-
-                let position_lamport = self.position.size * LAMPORTS_PER_SOL as f64;
-                let zero_for_one = self.pool.is_pc;
-                let new_token_out = self.pool.swap(position_lamport as u64, zero_for_one).unwrap() as f64;               
-                    
-               
-            if new_token_out > self.position.token_held  {
-                let token_pct = new_token_out / self.position.token_held;
-
-                if token_pct >= self.config.take_profit  {
-                    let token_out = new_token_out as f64 * self.config.take_profit;  
-
-                    let sol_out = self.pool.swap(self.position.token_held as u64 - token_out as u64, zero_for_one).unwrap();
-                    let sol_out = sol_out as f64 / LAMPORTS_PER_SOL as f64;  
-
-
-                    log::info!("Reducing Postion: {}", &token_out);
-                    log::info!("Remaining in sols: {}", &sol_out);
-                    
-                       
-    
-                    return PositionAction::ReducePosition(token_out as u64);                    
-
-                    } else {
-                        return  PositionAction::EmergencyExit;
-                    }             
-                       
-                }  else {
-                    return  PositionAction::EmergencyExit;
-                }         
-            }  else {
-                return  PositionAction::EmergencyExit;
-            }          
-    
-        } else {
-            PositionAction::Hold
+        if self.position.stop_loss <= self.config.soft_stop_loss { 
+            return  PositionAction::EmergencyExit;
+        }  else {
+            return  PositionAction::Hold;
         }
-
+             
     }
 
 
@@ -174,7 +139,7 @@ impl RaydiumV4PositionProtector {
 
         let position_lamport = position.size * LAMPORTS_PER_SOL as f64;
         let new_token_out = pool.swap(position_lamport as u64, pool.is_pc).unwrap() as f64;
-        let sol_out = pool.swap(new_token_out as u64, pool.is_pc).unwrap() as f64;
+        let sol_out = pool.swap(new_token_out as u64, !pool.is_pc).unwrap() as f64;
         let sol_out = sol_out as f64 / LAMPORTS_PER_SOL as f64;
         let token_pct = (new_token_out / position.token_held) as f32;
 
@@ -183,18 +148,13 @@ impl RaydiumV4PositionProtector {
             position.unrealized_pnl = sol_out as f32;
         }
         
-
-        if token_pct < position.highest_token_pct {
-            position.stop_loss = position.highest_token_pct - token_pct;      
+        if token_pct > position.highest_token_pct {
+            position.highest_token_pct = token_pct;    
         } else {
-            position.highest_token_pct = token_pct;
+            position.stop_loss = position.highest_token_pct - token_pct;
         }
-
-        
-        
-      
-
     }
+
 
     #[allow(dead_code)]
     // Get aggregated position metrics
