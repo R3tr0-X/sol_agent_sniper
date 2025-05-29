@@ -1,6 +1,6 @@
-use std::fmt::Display;
 use arraydeque::ArrayDeque;
 use raydium::RaydiumV4Pool;
+use super::{PositionAction, ProtectionConfig, SnipeMetric};
 
 pub const LAMPORTS_PER_SOL: u64 = 1_000_000_000;
 
@@ -23,15 +23,7 @@ pub struct RaydiumV4Position {
     pub target_price: f64,
     pub realized_pnl: f64,
     pub unrealized_pnl: f32,
-    pub highest_token_pct: f32,
-    pub stop_loss: f32,
-}
-
-#[derive(Debug, Default, Clone)]
-struct ProtectionConfig {
-    hard_stop_loss: f32,   // Hard stop loss percentage
-    soft_stop_loss: f32,   // Soft stop loss percentage
-    take_profit: f64,      // take profit percentage 
+    pub trailing_stop_loss: f32,
 }
 
 
@@ -42,25 +34,25 @@ pub struct RaydiumV4PositionProtector {
     pub position: RaydiumV4Position,   
     price_history: ArrayDeque<(u128, f64), 1000>,
     config: ProtectionConfig,
-    metric: RaydiumV4SnipeMetric
+    metric: SnipeMetric
 }
 
 unsafe impl Send for RaydiumV4PositionProtector {}
 
 impl RaydiumV4PositionProtector {
-    pub fn new(pool: RaydiumV4Pool, position: RaydiumV4Position, hard_stop_loss: f32, soft_stop_loss: f32, take_profit: f64) -> Self {
+    pub fn new(pool: RaydiumV4Pool, position: RaydiumV4Position, fixed_stop_loss: f32, trail_stop_loss: f32, take_profit: f64) -> Self {
         let config = ProtectionConfig {
-            hard_stop_loss,
-            soft_stop_loss,
+            trail_stop_loss,
+            fixed_stop_loss,
             take_profit,
-        };      
+        };
 
         RaydiumV4PositionProtector {
             pool,
             position,
             price_history: ArrayDeque::new(),
             config,
-            metric: RaydiumV4SnipeMetric::default(),
+            metric: SnipeMetric::default(),
         }
     }
 
@@ -94,20 +86,31 @@ impl RaydiumV4PositionProtector {
     }
 
     #[inline(always)]
-    pub fn check_positions(&self) -> PositionAction {
-        
-        // Hard Stop Loss Protection
-        if self.position.stop_loss <= self.config.hard_stop_loss {  
-            log::info!("hard exit");            
+    pub fn check_positions(&mut self) -> PositionAction {
+         // Fixed Stop Loss
+         let pnl = self.position.unrealized_pnl - 1.0;
+         if pnl <= self.config.fixed_stop_loss {  
             return PositionAction::EmergencyExit;
-        }
+         }
+ 
+         // Take Profit
+         if pnl >= self.config.take_profit as f32 {            
+            let sell_token = self.position.token_held * pnl as f64;
+            let sol_out = self.pool.swap(sell_token as u64, !self.pool.is_pc).unwrap();
+            let sol_out = sol_out as f64 / LAMPORTS_PER_SOL as f64;
 
-        // Reduce Position when market is going against us 
-        if self.position.stop_loss <= self.config.soft_stop_loss { 
+            self.position.size = self.position.size - sol_out;
+            self.position.token_held = self.position.token_held - sell_token; 
+
+            return PositionAction::ReducePosition(sell_token as u64)
+         }
+ 
+         // Trailing Stop Loss
+         if self.position.trailing_stop_loss <= self.config.trail_stop_loss { 
             return  PositionAction::EmergencyExit;
-        }  else {
+         }  else {
             return  PositionAction::Hold;
-        }
+         }
              
     }
 
@@ -128,8 +131,7 @@ impl RaydiumV4PositionProtector {
     // Update single position
     fn update_single_positions(&mut self) {
         
-        let pool = &self.pool;       
-        
+        let pool = &self.pool;     
         RaydiumV4PositionProtector::adjust_stops(&mut self.position, pool);
     }
 
@@ -138,27 +140,22 @@ impl RaydiumV4PositionProtector {
     fn adjust_stops(position: &mut RaydiumV4Position, pool: &RaydiumV4Pool) {   
 
         let position_lamport = position.size * LAMPORTS_PER_SOL as f64;
-        let new_token_out = pool.swap(position_lamport as u64, pool.is_pc).unwrap() as f64;
-        let sol_out = pool.swap(new_token_out as u64, !pool.is_pc).unwrap() as f64;
-        let sol_out = sol_out as f64 / LAMPORTS_PER_SOL as f64;
-        let token_pct = (new_token_out / position.token_held) as f32;
+        let new_sol_out = pool.swap(position.token_held as u64, !pool.is_pc).unwrap() as f64;
+        let sol_pct = (new_sol_out as f64 / position_lamport) as f32;
 
-
-        if sol_out as f32 > position.unrealized_pnl {
-            position.unrealized_pnl = sol_out as f32;
-        }
-        
-        if token_pct > position.highest_token_pct {
-            position.highest_token_pct = token_pct;    
+        if sol_pct > position.unrealized_pnl {
+            position.unrealized_pnl = sol_pct;
         } else {
-            position.stop_loss = position.highest_token_pct - token_pct;
+            position.trailing_stop_loss = position.unrealized_pnl - sol_pct
         }
+
+       
     }
 
 
     #[allow(dead_code)]
     // Get aggregated position metrics
-    pub fn get_aggregate_metrics(&mut self) -> RaydiumV4SnipeMetric {
+    pub fn get_aggregate_metrics(&mut self) -> SnipeMetric {
         let total_size: f32 = self.position.size as f32;
         
         let total_pnl: f32 = (self.position.realized_pnl - self.position.size) as f32;
@@ -174,29 +171,7 @@ impl RaydiumV4PositionProtector {
 
 }
 
-#[allow(dead_code)]
-#[derive(Debug, Hash)]
-pub enum PositionAction {
-    ReducePosition(u64),
-    TakeProfit((u64, u64)),
-    EmergencyExit,
-    Hold,
-}
 
-#[derive(Debug, Default, Clone)]
-pub struct RaydiumV4SnipeMetric {
-    pub total_position_size: f32,
-    pub total_realized_pnl: f32,
-    pub total_unrealized_pnl: f32,
-}
-
-impl Display for RaydiumV4SnipeMetric {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "===================[Aggreagate Metrics]======================\n")?;
-        write!(f, "|| {} | {} | {} ||", self.total_position_size, self.total_realized_pnl, self.total_unrealized_pnl)?;
-        write!(f, "=========================================================")
-    }
-}
 
  
 

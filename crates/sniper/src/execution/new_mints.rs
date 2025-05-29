@@ -2,20 +2,21 @@ use carbon_core::deserialize::ArrangeAccounts;
 use solana_client::nonblocking::rpc_client::RpcClient;
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
-use std::{sync::Arc, time::Instant};
+use std::sync::Arc;
+use dashmap::DashMap;
 
-use solana_sdk::program_pack::Pack;
-use crate::{decode_pumpfun_account, utils::{
-    AccountMap, BlockTxLogs, Broadcaster, BuyInfo, PumpFunLateSnipe, RaydiumNewToken, RaydiumV4Position, RaydiumV4PositionProtector, Snipes, TradeType
-
-}, CreateInstructionAccounts};
+use solana_sdk::{program_pack::Pack, pubkey::Pubkey};
+use crate::{decode_pumpfun_account, pumpfun_swap::{
+        create_pool::{CreatePool, CreatePoolInstructionAccounts}, create_pool_event::CreatePoolEvent, decode_pumpswap_account, decode_pumpswap_instruction, PumpSwapAccount, PumpSwapInstruction, PumpSwapPool
+    }, utils::{
+    AccountMap, BlockTxLogs, Broadcaster, BuyInfo, PumpFunSnipe, PumpSwapPosition, PumpSwapPositionProtector, PumpSwapSnipe, PumpfunPosition, PumpfunPositionProtector, RaydiumNewToken, RaydiumV4Position, RaydiumV4PositionProtector, Snipes, TradeType
+    }, CreateInstructionAccounts};
 use arraydeque::ArrayDeque;
-use raydium::{decode_raydiumv4_account, decode_raydiumv4_instruction, get_keys_for_market, get_queue_data, Initialize2, Initialize2InstructionAccounts, RaydiumAmmV4Account, RaydiumAmmV4Instruction, RaydiumV4Pool, SOLC_MINT};
-use crate::pumpfun::{decode_pumpfun_instruction, PumpfunInstruction, LAMPORTS_PER_SOL, Create};
+use raydium::{decode_raydiumv4_account, decode_raydiumv4_instruction, get_keys_for_market, get_queue_data, 
+    Initialize2, Initialize2InstructionAccounts, 
+    RaydiumAmmV4Account, RaydiumAmmV4Instruction, RaydiumV4Pool, SOLC_MINT};
+use crate::pumpfun::{decode_pumpfun_instruction, PumpfunInstruction, LAMPORTS_PER_SOL, Create, LiquidityPool};
 use super::SniperConfig;
-
-
-
 
 pub async fn new_mints_worker(
     rpc_client: Arc<RpcClient>,
@@ -24,7 +25,7 @@ pub async fn new_mints_worker(
     snipes: Arc<RwLock<Snipes>>,
     instruction_channel: Broadcaster<BlockTxLogs>,
     buy_info: Broadcaster<Vec<BuyInfo>>,   
-
+    token_map: Arc<DashMap<Pubkey, (Pubkey, u64)>>
 ) -> anyhow::Result<()>
 {
 
@@ -32,6 +33,7 @@ pub async fn new_mints_worker(
 
 
     let mut handler: ArrayDeque<JoinHandle<anyhow::Result<()>>, 20, arraydeque::Saturating>  = ArrayDeque::new();
+    let event_cache = Arc::new(DashMap::with_capacity(4));
 
     
 
@@ -80,8 +82,10 @@ pub async fn new_mints_worker(
                                             trade_type: TradeType::Raydium,
                                             token: raydium_token.mint
                                         };
-                                        log::info!("New Raydium Migration: {:?}", &raydium_token.mint);
                                         buys.push(buy_info);
+
+
+                                       
 
 
                                         let _ = handler.push_back(
@@ -103,21 +107,76 @@ pub async fn new_mints_worker(
 
                             } 
 
+                            if let Some(pumpfun_swap_ix) = decode_pumpswap_instruction(&instruction) {
+                              match pumpfun_swap_ix.data {
+                                 PumpSwapInstruction::CreatePool(_create_pool) => {
+                                    log::info!("New PumpSwap Create 🔥");
+
+                                    let accounts_meta = pumpfun_swap_ix.accounts;
+                                    let addrs = CreatePool::arrange_accounts(&accounts_meta).unwrap();
+
+                                    let mut pumpswap_token = PumpSwapSnipe::default();
+                                    let buy_info = BuyInfo {
+                                        buy_amount: config.buy_amount,
+                                        trade_type: TradeType::PumpSwap,
+                                        token: pumpswap_token.mint
+                                    };
+                                    buys.push(buy_info);
+
+
+                                    if addrs.base_mint == SOLC_MINT {
+                                        pumpswap_token.strategy.pool.is_base = true;
+                                        pumpswap_token.mint = addrs.quote_mint;                
+                                        pumpswap_token.token_ata =  spl_associated_token_account::get_associated_token_address(&config.ape_address, &addrs.quote_mint);
+                                        pumpswap_token.wsol_ata = spl_associated_token_account::get_associated_token_address(&config.ape_address, &addrs.base_mint);
+                                    } else {
+                                        pumpswap_token.mint = addrs.quote_mint;                
+                                        pumpswap_token.token_ata =  spl_associated_token_account::get_associated_token_address(&config.ape_address, &addrs.base_mint);
+                                        pumpswap_token.wsol_ata = spl_associated_token_account::get_associated_token_address(&config.ape_address, &addrs.quote_mint);
+                                    }
+
+
+
+
+
+                                    let _ = handler.push_back(
+                                        tokio::spawn(handle_pumpswap(
+                                            account_map.clone(),
+                                            snipes.clone(), 
+                                            pumpswap_token, 
+                                            addrs, 
+                                            config.buy_amount,
+                                            event_cache.clone()
+                                        ))
+                                    );    
+
+                                 },
+                                 PumpSwapInstruction::CreatePoolEvent(event) => {
+                                    event_cache.insert(event.pool, event);
+                                 },
+                                 _=> {}
+                                
+                              }
+                           }
+
                            if let Some(pumpfun_ix) = decode_pumpfun_instruction(&instruction)  {
                                 match pumpfun_ix.data {
                                     PumpfunInstruction::Create(_create) => {
-                                        log::info!("New Pumpfun Create 🔥");
-
+                                        
                                         let accounts_meta = pumpfun_ix.accounts;
                                         let addrs = Create::arrange_accounts(&accounts_meta).unwrap();
 
-                                        let mut pumpfun_token = PumpFunLateSnipe::default();
+                                        log::info!("New Pumpfun Create 🔥 --> Bonding Curve: {:?} \n
+                                        🔥 New Pumpfun Token: {}", &addrs.bonding_curve, &addrs.mint);
+
+                                        let mut pumpfun_token = PumpFunSnipe::default();
                                         pumpfun_token.mint = addrs.mint;
+                                        pumpfun_token.token_ata =  spl_associated_token_account::get_associated_token_address(&config.ape_address, &addrs.mint);
                                         pumpfun_token.bonding_curve = addrs.bonding_curve;
                                         pumpfun_token.associated_bonding_curve = addrs.associated_bonding_curve;
 
-
-                                        log::info!("🔥 New Pumpfun Token: {:?}", &pumpfun_token.mint);  
+                                        token_map.insert(pumpfun_token.token_ata, (addrs.mint, 0));
+ 
                                         let buy_info = BuyInfo {
                                             buy_amount: config.buy_amount,
                                             trade_type: TradeType::Pumpfun,
@@ -131,16 +190,16 @@ pub async fn new_mints_worker(
                                                 snipes.clone(), 
                                                 pumpfun_token, 
                                                 addrs, 
-
+                                                config.buy_amount
                                             ))
-                                        );                                    
-
+                                        );      
+                        
                                     },
                                     _=> { 
                                     }
                                 }
 
-                            }
+                            }                           
                             
                           count += 1;
                         }
@@ -191,151 +250,73 @@ pub async fn handle_raydium(
 ) -> anyhow::Result<()> {
 
     let pool_account = account_map.cache_get(&addrs.amm).expect("error getting pool state");
+    let open_order_account = account_map.cache_get(&addrs.amm_open_orders).expect("error geting open order state");
+    let market_account = account_map.cache_get(&addrs.serum_market).expect("eror getting market state");
+    
     let mut snipe_write = snipes.write().await;
 
-    if snipe_write.pumpfun.contains_key(&raydium_token.mint) {
-        let pump_token = snipe_write.pumpfun.remove(&raydium_token.mint).unwrap();
-        let pump_lock = pump_token.write().await;
+          
+    let mut pool = RaydiumV4Pool::default();
+    pool.pool_addr = addrs.amm;
+    pool.is_pc = is_pc;
 
-        
-        raydium_token.token_ata = pump_lock.token_ata;
-        raydium_token.strategy.position.token_held = pump_lock.token_bought as f64;
-            
-        let mut pool = RaydiumV4Pool::default();   
-        pool.pool_addr = addrs.amm;
-        pool.is_pc = is_pc;   
+    if let Some(decoded_account) = decode_raydiumv4_account(&pool_account) {
+        match decoded_account {
+            RaydiumAmmV4Account::AmmInfo(pool_state) => {                
+                let pc_data = account_map.cache_get(&pool_state.pc_vault).expect("error pd data");
+                let coin_data  = account_map.cache_get(&pool_state.coin_vault).expect("error coin data");
 
+                let (mut market_pubkeys, open_orders, event_queue_addr) = get_keys_for_market(
+                    rpc_client.as_ref(),
+                    &pool_state.market,
+                    &pool_state.open_orders,
+                    Some(&open_order_account),
+                    Some(&market_account)
+                ).await.unwrap();
 
-        if let Some(decoded_account) = decode_raydiumv4_account(&pool_account) {
-            match decoded_account {
-                RaydiumAmmV4Account::AmmInfo(pool_state) => {
+                let event_queue_account = account_map.cache_get(&market_pubkeys.event_q).expect("error geting queue states");
 
-                    let open_order_account = account_map.cache_get(&pool_state.open_orders).expect("error geting open order state");
-                    let market_account = account_map.cache_get(&pool_state.market).expect("eror getting market state");
-                    let pc_data = account_map.cache_get(&pool_state.pc_vault).expect("error pd data");
-                    let coin_data  = account_map.cache_get(&pool_state.coin_vault).expect("error coin data");
+                get_queue_data(
+                    rpc_client.as_ref(), 
+                    &mut market_pubkeys, 
+                    event_queue_addr, 
+                    open_orders, 
+                    &pool_state.open_orders,
+                    Some(&event_queue_account)
+                ).await.unwrap();  
 
-                    let (mut market_pubkeys, open_orders, event_queue_addr) = get_keys_for_market(
-                        rpc_client.as_ref(),
-                        &pool_state.market,
-                        &pool_state.open_orders,
-                        Some(&open_order_account),
-                        Some(&market_account)
-                    ).await.unwrap();              
+                pool.pc_mint_amount = spl_token::state::Account::unpack(&pc_data.data)?.amount;
+                pool.coin_mint_amount = spl_token::state::Account::unpack(&coin_data.data)?.amount;
+                pool.update(pool_state, market_pubkeys);
 
+                let token_out = pool.swap(buy_amount, pool.is_pc).unwrap();
+                let entry_price = pool.get_price(pool.is_pc).unwrap();                                                       
 
-                    let event_queue_account = account_map.cache_get(&market_pubkeys.event_q).expect("error geting queue states");
+                let mut position = RaydiumV4Position::default();
+                position.size =   buy_amount as f64 / LAMPORTS_PER_SOL as f64;
+                position.token_held = token_out as f64;
+                position.entry_price = entry_price as f64;
 
+                let strategy = RaydiumV4PositionProtector::new(
+                    pool, 
+                    position, 
+                    0.6, 
+                    0.2, 
+                    0.8
+                );
 
-                    get_queue_data(
-                        rpc_client.as_ref(), 
-                        &mut market_pubkeys, 
-                        event_queue_addr, 
-                        open_orders, 
-                        &pool_state.open_orders,
-                        Some(&event_queue_account)
-                    ).await.unwrap();  
-
-                    pool.pc_mint_amount = spl_token::state::Account::unpack(&pc_data.data)?.amount;
-                    pool.coin_mint_amount = spl_token::state::Account::unpack(&coin_data.data)?.amount;
-
-                    pool.update(pool_state, market_pubkeys);
-
-                    let entry_price = pool.get_price(pool.is_pc).unwrap();
-
-                    let mut position = RaydiumV4Position::default();
-                    position.size =   buy_amount as f64 / LAMPORTS_PER_SOL as f64;
-                    position.entry_price = entry_price as f64;
+                raydium_token.strategy = strategy;
 
 
-                   let strategy = RaydiumV4PositionProtector::new(
-                        pool, 
-                        position, 
-                        0.4, 
-                        0.3, 
-                        0.1
-                    );
-
-                    raydium_token.strategy = strategy;
-
-
-                    
-                    log::info!("New Raydium Migration: {:?}", &raydium_token.mint);
-                    snipe_write.raydium.insert(raydium_token.mint, raydium_token.into());
-                    drop(snipe_write);
-                   
-                }
-                _=> {}
-            }
-        }         
-
-    } else {
-        
-        let mut pool = RaydiumV4Pool::default();
-        pool.pool_addr = addrs.amm;
-        pool.is_pc = is_pc;
-
-        if let Some(decoded_account) = decode_raydiumv4_account(&pool_account) {
-            match decoded_account {
-                RaydiumAmmV4Account::AmmInfo(pool_state) => {
-            
-                    let open_order_account = account_map.cache_get(&pool_state.open_orders).expect("error geting open order state");
-                    let market_account = account_map.cache_get(&pool_state.market).expect("eror getting market state");
-                    let pc_data = account_map.cache_get(&pool_state.pc_vault).expect("error pd data");
-                    let coin_data  = account_map.cache_get(&pool_state.coin_vault).expect("error coin data");
-
-                    let (mut market_pubkeys, open_orders, event_queue_addr) = get_keys_for_market(
-                        rpc_client.as_ref(),
-                        &pool_state.market,
-                        &pool_state.open_orders,
-                        Some(&open_order_account),
-                        Some(&market_account)
-                    ).await.unwrap();
-
-                    let event_queue_account = account_map.cache_get(&market_pubkeys.event_q).expect("error geting queue states");
-
-                    get_queue_data(
-                        rpc_client.as_ref(), 
-                        &mut market_pubkeys, 
-                        event_queue_addr, 
-                        open_orders, 
-                        &pool_state.open_orders,
-                        Some(&event_queue_account)
-                    ).await.unwrap();  
-
-                    pool.pc_mint_amount = spl_token::state::Account::unpack(&pc_data.data)?.amount;
-                    pool.coin_mint_amount = spl_token::state::Account::unpack(&coin_data.data)?.amount;
-
-                    pool.update(pool_state, market_pubkeys);
-
-                    let token_out = pool.swap(buy_amount, pool.is_pc).unwrap();
-                    let entry_price = pool.get_price(pool.is_pc).unwrap();                                                       
-
-                    let mut position = RaydiumV4Position::default();
-                    position.size =   buy_amount as f64 / LAMPORTS_PER_SOL as f64;
-                    position.token_held = token_out as f64;
-                    position.entry_price = entry_price as f64;
-
-
-                   let strategy = RaydiumV4PositionProtector::new(
-                        pool, 
-                        position, 
-                        0.4, 
-                        0.3, 
-                        0.1
-                    );
-
-                    raydium_token.strategy = strategy;
-
-
-                    snipe_write.raydium.insert(raydium_token.mint, raydium_token.into());
-                    drop(snipe_write);
+                snipe_write.raydium.insert(raydium_token.mint, raydium_token.into());
+                log::info!("Added Raydium Pool 🔥: {}", addrs.amm);
+                drop(snipe_write);
 
                    
                 }
                 _=> {}
             }
-        }
+        
 
     }
 
@@ -347,31 +328,169 @@ pub async fn handle_raydium(
 pub async fn handle_pumpfun(
     account_map: Arc<AccountMap>,
     snipes: Arc<RwLock<Snipes>>,
-    mut pumpfun_token: PumpFunLateSnipe,
+    mut pumpfun_token: PumpFunSnipe,
     addrs: CreateInstructionAccounts,
+    buy_amount: u64
 ) -> anyhow::Result<()> {
 
     let bonding_curve_account = account_map.cache_get(&addrs.bonding_curve).expect("error getting pool state");
-
     let mut snipe_write = snipes.write().await;
-
-
     if !snipe_write.pumpfun.contains_key(&pumpfun_token.mint) {        
         if let Some(decoded_account) = decode_pumpfun_account(&bonding_curve_account) { 
             match decoded_account {
                 crate::PumpfunAccount::BondingCurve(bonding_curve) => {
-                    pumpfun_token.pool.virtual_sol_reserve = bonding_curve.virtual_sol_reserves;
-                    pumpfun_token.pool.virtual_token_reserve = bonding_curve.virtual_token_reserves;
-                    pumpfun_token.pool.sol_reserve = bonding_curve.real_sol_reserves;
-                    pumpfun_token.pool.token_reserve = bonding_curve.real_token_reserves;
+
+                    let mut pool = LiquidityPool::new();
+                    pool.virtual_sol_reserve = bonding_curve.virtual_sol_reserves;
+                    pool.virtual_token_reserve = bonding_curve.virtual_token_reserves;
+                    pool.sol_reserve = bonding_curve.real_sol_reserves;
+                    pool.token_reserve = bonding_curve.real_token_reserves;
+
+                    let token_out = pool.get_buy_price(buy_amount).unwrap();
+                    let entry_price = pool.get_sell_price(1).unwrap(); 
+    
+                    let mut position = PumpfunPosition::default();
+                    position.size =   buy_amount as f64 / LAMPORTS_PER_SOL as f64;
+                    position.token_held = token_out as f64;
+                    position.entry_price = entry_price as f64;
+                    
+                    let strategy = PumpfunPositionProtector::new(
+                        pool,
+                        position,
+                        0.6, 
+                    0.2, 
+                    0.8
+                    );                
+                    
+                    pumpfun_token.strategy = strategy;
 
                     // Insert New Pumpfun Token //
                     snipe_write.pumpfun.insert(pumpfun_token.mint, pumpfun_token.into()).unwrap();
+                    log::info!("Added Pumpfun Bonding Curve 🔥: {}", addrs.bonding_curve);
                 },
             }
         }
         
     }
+
+    Ok(())
+
+}
+
+
+
+pub async fn handle_pumpswap(
+    account_map: Arc<AccountMap>,
+    snipes: Arc<RwLock<Snipes>>,
+    mut pumpswap_token: PumpSwapSnipe,
+    addrs: CreatePoolInstructionAccounts,
+    buy_amount: u64,
+    event_cache: Arc<DashMap<Pubkey, CreatePoolEvent>>,
+) -> anyhow::Result<()> {
+
+    let pool_account = account_map.cache_get(&addrs.pool).expect("error getting pool state");
+
+    let mut snipe_write = snipes.write().await;
+    if let Some(pump_token) = snipe_write.pumpfun.remove(&pumpswap_token.mint) {        
+        if let Some(decoded_account) = decode_pumpswap_account(&pool_account) { 
+            match decoded_account {
+                PumpSwapAccount::Pool(new_pool) => {
+                    
+                    let _pump_lock = pump_token.write().await;
+
+                    let mut pool = PumpSwapPool::default();
+                    pool.pool_address = addrs.pool;
+                    pool.base_mint = new_pool.base_mint;
+                    pool.quote_mint = new_pool.quote_mint;
+                    pool.lp_supply = new_pool.lp_supply;
+                    pool.lp_mint = new_pool.lp_mint;
+                    pool.lp_fee_basis_points = 20;
+                    pool.pool_base_token_account = new_pool.pool_base_token_account;
+                    pool.pool_quote_token_account = new_pool.pool_quote_token_account;
+
+
+                  
+                    // Todo Entry price and the rest
+                    let mut position = PumpSwapPosition::default();
+                    position.size =   buy_amount as f64 / LAMPORTS_PER_SOL as f64;
+
+
+                    let strategy = PumpSwapPositionProtector::new(
+                        pool, 
+                        position, 
+                        0.6, 
+                        0.2, 
+                        0.8
+                    );
+                
+                    pumpswap_token.strategy = strategy;    
+    
+                    // Insert New Pumpfun Token //
+                    snipe_write.pumpswap_mint_token.insert(addrs.pool, pumpswap_token.mint).unwrap();
+                    snipe_write.pumpswap.insert(pumpswap_token.mint, pumpswap_token.into()).unwrap();
+                    log::info!("Added PumpSwap: {}", addrs.pool);
+                },
+            }
+        }
+    } else {
+        if let Some(decoded_account) = decode_pumpswap_account(&pool_account) { 
+            match decoded_account {
+                PumpSwapAccount::Pool(new_pool) => {
+
+                    let mut pool = PumpSwapPool::default();
+                    pool.pool_address = addrs.pool;
+                    pool.base_mint = new_pool.base_mint;
+                    pool.quote_mint = new_pool.quote_mint;
+                    pool.lp_supply = new_pool.lp_supply;
+                    pool.lp_mint = new_pool.lp_mint;
+                    pool.lp_fee_basis_points = 2;
+                    pool.pool_base_token_account = new_pool.pool_base_token_account;
+                    pool.pool_quote_token_account = new_pool.pool_quote_token_account;
+
+                    let mut count  = 0;
+                    loop {
+                        if let Some((_pool_addr, create_event)) = event_cache.remove(&addrs.pool) {
+                           pool.pool_base_reserves = create_event.pool_base_amount;
+                           pool.pool_quote_reserves = create_event.pool_quote_amount;
+
+                           break;
+                        }
+
+                        count += 1;
+                        if count <= 2000 {
+                            break
+                        }
+                    }
+                
+                    // Todo Entry price and the rest7
+                    let mut position = PumpSwapPosition::default();
+                    position.size =   buy_amount as f64 / LAMPORTS_PER_SOL as f64;
+                    position.entry_price = pool.swap(1, !pumpswap_token.strategy.pool.is_base) as f64;
+                    position.token_held = pool.swap(buy_amount, pumpswap_token.strategy.pool.is_base) as f64;
+
+                    let strategy = PumpSwapPositionProtector::new(
+                        pool, 
+                        position, 
+                        0.6, 
+                        0.2, 
+                        0.8
+                    );
+                
+                    pumpswap_token.strategy = strategy;  
+                    pumpswap_token.base_token_program = addrs.base_token_program;
+                    pumpswap_token.base_token_program = addrs.quote_token_program;
+                      
+    
+                    // Insert New Pumpfun Token //
+                    snipe_write.pumpswap_mint_token.insert(addrs.pool, pumpswap_token.mint).unwrap();
+                    snipe_write.pumpswap.insert(pumpswap_token.mint, pumpswap_token.into()).unwrap();
+                    log::info!("Added PumpSwap Pool 🔥: {}", addrs.pool);
+                },
+            }
+        }               
+    }
+
+    drop(snipe_write);
 
     Ok(())
 

@@ -44,7 +44,12 @@ spl-associated-token-account.workspace = true
 #carbon 
 carbon-core.workspace = true
 
+# db 
+diesel.workspace = true
+diesel-derive-enum.workspace = true
+
 #others
+hex.workspace = true
 dashmap.workspace = true
 arrayref.workspace = true
 base64.workspace = true
@@ -72,8 +77,8 @@ ring.workspace = true
 
 
 #blockroute 
-solana-trader-client-rust = { git="https://github.com/bloXroute-Labs/solana-trader-client-rust.git" }
-solana-trader-proto = "0.1.1"
+#solana-trader-client-rust = { git="https://github.com/bloXroute-Labs/solana-trader-client-rust.git" }
+#solana-trader-proto = "0.1.1"
 
 toml = "0.8"
 indoc = "2.0.6"

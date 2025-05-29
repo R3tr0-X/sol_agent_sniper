@@ -106,11 +106,11 @@ pub async fn jito_broadcaster_worker(
                         let ixes = broadcast_request.tx_bundle.unwrap();   
 
                        
-                        let two_hundred_mili = Duration::from_millis(100);                    
+                        let fifty_mili = Duration::from_millis(50);                    
                         let blockhash = broadcast_request.recent_blockhash;                      
 
 
-                        if now.elapsed() <= two_hundred_mili || txns.len() <= 6 {                                          
+                        if now.elapsed() <= fifty_mili || txns.len() <= 6 {                                          
 
                             #[allow(unused_assignments)]
                             let mut txns_clone = Vec::with_capacity(5);

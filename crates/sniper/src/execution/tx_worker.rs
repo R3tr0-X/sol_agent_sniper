@@ -56,7 +56,7 @@ pub async fn transanction_stream(
                                                 let hash = versioned_transaction_with_status_meta.transaction.get_signature();
 
 
-                                                log::info!("[  Tx Hash: {} ||Tx Instructions {} || Tx Logs {} || time: {:?} ]",  hash, &tx_instructions.len(), &logs.len(), &now.elapsed());
+                                                log::debug!("[  Tx Hash: {} || time: {:?} ]",  hash, &now.elapsed());
                                                 now = Instant::now();
 
                                                 if let Err(e) = tx_log_broadcaster.send(BlockTxLogs{txns: tx_instructions,logs }).await {

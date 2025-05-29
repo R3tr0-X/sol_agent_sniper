@@ -2,10 +2,10 @@
 [config]
 
 [rpc_config]
-url = "https://mainnet.helius-rpc.com/?api-key=b980b142-0e07-487a-88c8-489f1c76bfc2"
+url = "https://solana-rpc.publicnode.com"
 
 [ws_config]
-url = "wss://cockfights-inchworm-hhoiorlful-dedicated.helius-rpc.com?api-key=4500af55-9461-480c-b798-886fd84b83c9"
+url = "wss://solana-rpc.publicnode.com"
 
 
 [geyser_config]
@@ -22,7 +22,7 @@ pk = "56arZVCwprk8jb9YMik3G8FstqEfRknAkg5LrB3jFfPZ8UUFKxx2KaTGTxwXxXEkMrWsanU2pA
 mainnet= "https://mainnet.block-engine.jito.wtf"
 ny= "https://ny.mainnet.block-engine.jito.wtf"
 frankfurt= "https://frankfurt.mainnet.block-engine.jito.wtf"
-#amsterdam= "https://amsterdam.mainnet.block-engine.jito.wtf"
+amsterdam= "https://amsterdam.mainnet.block-engine.jito.wtf"
 #tokyo= "https://tokyo.mainnet.block-engine.jito.wtf"
 #salt-lake="xx"
 

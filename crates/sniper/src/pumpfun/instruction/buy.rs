@@ -70,7 +70,7 @@ fn arrange_accounts(
 }
 
 
-pub fn get_buy_ix(
+pub fn pumpfun_buy_ix(
     final_with_slippage_int: u64,
     adjusted_investment_for_fees: u64,
     mint: Pubkey,

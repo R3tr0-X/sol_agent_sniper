@@ -25,7 +25,7 @@ pub fn amount_with_slippage(amount: u64, slippage_bps: u64, up_towards: bool) ->
         .map_err(|_| format_err!("failed to read keypair from {}", amount_with_slippage))
 }
 
-
+#[allow(dead_code)]
 fn deposit_exact_amount(
     pc_vault_amount_without_pnl: u64,
     coin_vault_amount_without_pnl: u64,
@@ -168,8 +168,7 @@ fn swap_exact_amount(
 
 
 
-
-
+#[allow(dead_code)]
 pub fn deposit_amount_with_slippage(
     amm: &AmmInfo,
     amm_pc_amount: u64,
@@ -250,8 +249,7 @@ pub fn deposit_amount_with_slippage(
 }
 
 
-
-
+#[allow(dead_code)]
 pub fn deposit_amount_with_slippage_mut(
     amm: &mut AmmInfo,
     amm_pc_amount: &mut u64,
@@ -337,6 +335,7 @@ pub fn deposit_amount_with_slippage_mut(
 
 }
 
+#[allow(dead_code)]
 pub fn withdraw_amounts_with_slippage(
     amm: &AmmInfo,
     amm_pc_amount: u64,

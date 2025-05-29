@@ -6,6 +6,7 @@ pub const MULTISIG_LEN: usize = 355;
 
 pub const WSOL: Pubkey = pubkey!("So11111111111111111111111111111111111111112");
 
+pub const SYSTEM_PROGRAM_ID: Pubkey = pubkey!("11111111111111111111111111111111");
 pub const COMPUTE_BUDGET_PROGRAM_ID: Pubkey = pubkey!("ComputeBudget111111111111111111111111111111");
 
 pub const RAY_V4: Pubkey = pubkey!("675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8");

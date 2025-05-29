@@ -19,8 +19,7 @@ pub fn decode_pumpfun_account(
         return None;
     }
 
-    if let Some(decoded_account) =
-        bonding_curve::BondingCurve::deserialize(account.data.as_slice())
+    if let Some(decoded_account) = bonding_curve::BondingCurve::deserialize(account.data.as_slice())
     {
         return Some(PumpfunAccount::BondingCurve(decoded_account))
             

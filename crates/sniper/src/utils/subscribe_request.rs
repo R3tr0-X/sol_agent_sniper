@@ -1,7 +1,7 @@
 use geyser_protos::{
     geyser::{
         CommitmentLevel, SubscribeRequest, SubscribeRequestFilterBlocksMeta, 
-        SubscribeRequestFilterTransactions, SubscribeRequestFilterEntry,
+        SubscribeRequestFilterTransactions
     }, 
     prelude::SubscribeRequestFilterAccounts
 };
@@ -96,7 +96,8 @@ impl RequestWithFilters {
     ) -> anyhow::Result<SubscribeRequest> 
     {
 
-        let commitment = Some(CommitmentLevel::Processed);
+        let commitment = Some(CommitmentLevel::Confirmed);
+
         let mut filter_name = self.filter_name.clone();
         filter_name.push_str("accounts");
 

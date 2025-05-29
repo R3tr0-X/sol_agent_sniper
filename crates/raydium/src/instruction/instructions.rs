@@ -150,6 +150,7 @@ pub struct ConfigArgs {
     pub create_pool_fee: Option<u64>,
 }
 
+#[allow(dead_code)]
 /// Instructions supported by the AmmInfo program.
 #[repr(C)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -388,6 +389,8 @@ pub enum AmmInstruction {
     UpdateConfigAccount(ConfigArgs),
 }
 
+
+#[allow(dead_code)]
 impl AmmInstruction {
     /// Unpacks a byte buffer into a [AmmInstruction](enum.AmmInstruction.html).
     pub fn unpack(input: &[u8]) -> Result<Self, ProgramError> {
@@ -659,6 +662,8 @@ impl AmmInstruction {
     }
 }
 
+
+#[allow(dead_code)]
 pub fn initialize_amm_pool(
     amm_program: &Pubkey,
     amm_keys: &AmmKeys,
@@ -698,6 +703,8 @@ pub fn initialize_amm_pool(
     Ok(amm_pool_init_instruction)
 }
 
+
+#[allow(dead_code)]
 /// Creates an 'initialize2' instruction.
 pub fn initialize2(
     amm_pool: &Pubkey,
@@ -765,6 +772,8 @@ pub fn initialize2(
     })
 }
 
+
+#[allow(dead_code)]
 /// Creates a 'deposit' instruction.
 pub fn deposit(
     amm_pool: &Pubkey,
@@ -819,6 +828,8 @@ pub fn deposit(
     })
 }
 
+
+#[allow(dead_code)]
 /// Creates a 'withdraw' instruction.
 pub fn withdraw(
     amm_pool: &Pubkey,
@@ -885,6 +896,8 @@ pub fn withdraw(
     })
 }
 
+
+#[allow(dead_code)]
 /// Creates a 'swap base in' instruction.
 pub fn swap_base_in(
     amm_pool: &Pubkey,
@@ -946,6 +959,8 @@ pub fn swap_base_in(
     })
 }
 
+
+#[allow(dead_code)]
 /// Creates a 'swap base out' instruction.
 pub fn swap_base_out(
     amm_pool: &Pubkey,
@@ -1006,6 +1021,8 @@ pub fn swap_base_out(
     })
 }
 
+
+#[allow(dead_code)]
 /// Creates a 'migrate_to_openbook' instruction.
 pub fn migrate_to_openbook(
     amm_pool: &Pubkey,
@@ -1067,6 +1084,8 @@ pub fn migrate_to_openbook(
     })
 }
 
+
+#[allow(dead_code)]
 /// Creates a 'withdrawpnl' instruction
 pub fn withdrawpnl(
     amm_pool: &Pubkey,
@@ -1118,6 +1137,7 @@ pub fn withdrawpnl(
     })
 }
 
+#[allow(dead_code)]
 /// Creates a 'monitor_step' instruction.
 pub fn monitor_step(
     amm_program: &Pubkey,
@@ -1188,6 +1208,8 @@ pub fn monitor_step(
     })
 }
 
+
+#[allow(dead_code)]
 /// Creates a 'withdrawsrm' instruction
 pub fn withdrawsrm(
     amm_program: &Pubkey,
@@ -1219,8 +1241,7 @@ pub fn withdrawsrm(
     })
 }
 
-
-
+#[allow(dead_code)]
 // only use for initialize_amm_pool, because the keys of some amm pools are not used in this way.
 pub fn get_amm_pda_keys(
     market_program: &Pubkey,
@@ -1304,9 +1325,9 @@ pub struct AmmKeys {
     pub nonce: u8,
 }
 
-
+#[allow(dead_code)]
 pub fn swap(
-    amm_program: &Pubkey,
+    _amm_program: &Pubkey,
     amm_keys: &AmmKeys,
     market_keys: &MarketPubkeys,
     user_owner: &Pubkey,
@@ -1365,6 +1386,7 @@ pub fn swap(
     Ok(swap_instruction)
 }
 
+#[allow(dead_code)]
 pub async fn load_amm_keys(client: &RpcClient, amm_pool: &Pubkey) -> eyre::Result<AmmKeys> {
     let mut retries = 0;
     let max_retries = 1000;
@@ -1409,11 +1431,13 @@ pub async fn load_amm_keys(client: &RpcClient, amm_pool: &Pubkey) -> eyre::Resul
     })
 }
 
+#[allow(dead_code)]
 pub fn authority_id(program_id: &Pubkey, amm_seed: &[u8], nonce: u8) -> Result<Pubkey, AmmError> {
     Pubkey::create_program_address(&[amm_seed, &[nonce]], program_id)
         .map_err(|_| AmmError::InvalidProgramAddress.into())
 }
 
+#[allow(dead_code)]
 pub async fn get_account<T>(client: &RpcClient, addr: &Pubkey) -> eyre::Result<Option<T>>
 where
     T: Clone,

@@ -5,24 +5,23 @@ use tokio::sync::{broadcast::error::RecvError, RwLock};
 use log::error;
 use std::sync::Arc;
 use raydium::{decode_raydiumv4_account, RaydiumAmmV4Account, get_keys_for_market, get_queue_data};
-use crate::pumpfun::{TRADE_EVENT_SIZE, TradeEvent, LAMPORTS_PER_SOL, decode_pumpfun_account};
+use crate::pumpfun::{PumpfunInstruction, LAMPORTS_PER_SOL, decode_pumpfun_instruction};
+use crate::pumpfun_swap::{PumpSwapInstruction, decode_pumpswap_instruction};
 use crate::utils::{
-    AccountMap, BlockTxLogs, Broadcaster, BuyInfo, EventStackFrame, LatestBlock, PoolUpdate, SellInfo, Snipes, TradeType
+    AccountMap, BlockTxLogs, Broadcaster, LatestBlock, PoolUpdate, SellInfo, Snipes, TradeType,
+    PumpfunTradeEvent, PumpswapTradeEvent, PositionAction
 };
 
-use super::SniperConfig;
 
 
 #[allow(unused_assignments)]
 pub async fn update_worker(
     rpc_client: Arc<RpcClient>,
-    config: Arc<SniperConfig>,
     snipes: Arc<RwLock<Snipes>>,
     latest_block: Arc<RwLock<LatestBlock>>,
     account_map: Arc<AccountMap>,
     tx_log_channel: Broadcaster<BlockTxLogs>,
     sell_channel: Broadcaster<Vec<SellInfo>>,
-    buy_channel: Broadcaster<Vec<BuyInfo>>
 ) -> anyhow::Result<()> {
     
 
@@ -31,43 +30,36 @@ pub async fn update_worker(
 
    
     loop { 
-
-        let mut buys = Vec::new();
-        let mut sells = Vec::new();
-    
         tokio::select! {
             msg = tx_log_rx.recv() => {                
                 let tx_logs: anyhow::Result<BlockTxLogs, RecvError> = msg;     
 
-                let latest_read = latest_block.read().await;  
+                let latest_read = latest_block.read().await; 
+                let mut sells = Vec::new();
 
-                // Update Pumpfun Through Logs            
                 if tx_logs.is_ok() {
-                    let logs = tx_logs.unwrap().logs;
-                    let mut stack_frame = EventStackFrame::new();
+                    let txn_logs = tx_logs.unwrap();
+                    let ixes = txn_logs.txns;
+                     
+                    for ix in ixes {
+                       if let Some(pumpfun_ix) = decode_pumpfun_instruction(&ix) {
+                            pumpfun_update_task(
+                                pumpfun_ix.data,
+                                &mut sells,                        
+                                &snipes,
+                            ).await.unwrap();                              
+                    
+                       }
+                       if let Some(pumpswap_ix) = decode_pumpswap_instruction(&ix) {
+                            pumpswap_update_task(
+                                pumpswap_ix.data, 
+                                &mut sells, 
+                                &snipes
+                            ).await.unwrap()
+                       }
 
-                    for log in logs.into_iter() {
-                        stack_frame.in_frame(log);
                     }
 
-                    pumpfun_update_task(
-                        &account_map,
-                        latest_read.slot,
-                        &stack_frame.return_data, 
-                        &mut buys,
-                        &config,                            
-                        &snipes
-                    ).await.unwrap();
-
-                    stack_frame.clear();
-    
-                    if !buys.is_empty(){
-                        if let Err(e) = buy_channel.send(buys).await {
-                            error!("Sniper sell Tx Broadcast error: {}", e);
-                        }
-                    }
-                       
-                
                     raydiumv4_update_task(
                         &account_map, 
                         latest_read.slot,
@@ -75,20 +67,18 @@ pub async fn update_worker(
                         &mut sells, 
                         &snipes
                     ).await.unwrap();
-            
 
                     if !sells.is_empty() {
                         if let Err(e) = sell_channel.send(sells).await {
                             error!("Sniper sell Tx Broadcast error: {}", e);
                         }
                     }
-                     
-                 
+
+
                 } else {
                     let e = tx_logs.unwrap();
                     log::error!("Error BlockLogs Update worker: {:?}", e);
-                }
-                    
+                }                    
                 
             }
 
@@ -101,62 +91,243 @@ pub async fn update_worker(
 
 
 pub async fn pumpfun_update_task(
-    account_map: &Arc<AccountMap>,
-    slot: u64,
-    logs: &Vec<String>,
-    buys: &mut Vec<BuyInfo>,
-    config: &Arc<SniperConfig>,
+    ix: PumpfunInstruction,
+    sells: &mut Vec<SellInfo>,
     snipes: &Arc<RwLock<Snipes>>,
 ) -> anyhow::Result<()>{
 
-
     
     let snipes_read = snipes.read().await;
-    for log in logs.iter() {
-        let log_decoded = bs58::decode(&log).into_vec().unwrap();
 
-        match log_decoded.len() == TRADE_EVENT_SIZE {
-            true => {
-                let trade_event = TradeEvent::decode_trade_event(&log_decoded).unwrap();
-                if let Some(pump_token) = snipes_read.pumpfun.get(&trade_event.mint) {
-                        
-                    let mut pump_lock = pump_token.write().await;
-                    pump_lock.pool.virtual_sol_reserve = trade_event.virtual_sol_reserves;
-                    pump_lock.pool.virtual_token_reserve = trade_event.virtual_token_reserves;
+    match ix {
+        PumpfunInstruction::TradeEvent(trade_event) => {
+            if let Some(pump_token) = snipes_read.pumpfun.get(&trade_event.mint) {
+            
+                let mint = trade_event.mint;
+                let mut pump_lock = pump_token.write().await;
+    
+                let trade_event = PumpfunTradeEvent {
+                    timestamp: trade_event.timestamp as u128,
+                    virtual_sol_reserve: trade_event.virtual_sol_reserves,
+                    virtual_token_reserve: trade_event.virtual_token_reserves,
+                    real_sol_reserve: trade_event.real_sol_reserves,
+                    real_token_reserve: trade_event.real_token_reserves,
+                };
 
-                    if let Some(account) = account_map.get(&pump_lock.mint, slot) {
-                        if let Some(decoded_account) = decode_pumpfun_account(&account) {
-                            match decoded_account {
-                                crate::PumpfunAccount::BondingCurve(bonding_curve) => {
-                                    pump_lock.pool.sol_reserve = bonding_curve.real_sol_reserves;
-                                    pump_lock.pool.token_reserve = bonding_curve.real_token_reserves
-                                },
-                            }
-                        }
-                    }
+                pump_lock.strategy.update_trade_events(trade_event);
 
-                    if pump_lock.pool.get_bonding_curve_progress() >= 80 {
-                        let buy_info = BuyInfo{
-                            token: trade_event.mint,
-                            buy_amount: config.buy_amount,
+                match pump_lock.strategy.check_positions(){
+                    PositionAction::ReducePosition(sell_amount) => {
+                        let sell_info = SellInfo {
+                            token: mint,
+                            sell_amount,
                             trade_type: TradeType::Pumpfun,
                         };
 
-                        pump_lock.token_bought = pump_lock.pool.get_buy_price(config.buy_amount).expect("error pumpfun buy token out") as u64;
-                        pump_lock.amount_in_sol = config.buy_amount;
-                        buys.push(buy_info);
-                    } 
-                        
+                       sells.push(sell_info);
 
-                }                                  
+                     },
+                    PositionAction::EmergencyExit => {
+                        let sell_info = SellInfo {
+                            token: mint,
+                            sell_amount: pump_lock.strategy.position.token_held as u64,
+                            trade_type: TradeType::Pumpfun,
+                        };
 
-            },
-            false => {}
-        }
+                       sells.push(sell_info);
 
-     }
+                    },
+                    _=> {}
+                }             
 
-     Ok(())
+            }
+        },
+        _=> {}
+    }
+
+    Ok(())
+}
+
+
+pub async fn pumpswap_update_task(
+    ix: PumpSwapInstruction,
+    sells: &mut Vec<SellInfo>,
+    snipes: &Arc<RwLock<Snipes>>,
+) -> anyhow::Result<()>{
+
+    
+    let snipes_read = snipes.read().await;
+
+    match ix {
+        PumpSwapInstruction::BuyEvent(buy_event) => {
+            if let Some(mint) = snipes_read.pumpswap_mint_token.get(&buy_event.pool) { 
+                if let Some(pump_swap_token) = snipes_read.pumpswap.get(mint) { 
+                    let mut pump_lock = pump_swap_token.write().await;
+
+                    let pump_swap_event = PumpswapTradeEvent {
+                        timestamp: buy_event.timestamp as u128,
+                        base_reserve: buy_event.pool_base_token_reserves,
+                        quote_reserves: buy_event.pool_quote_token_reserves,
+                    };
+
+                    pump_lock.strategy.update_trade_events(pump_swap_event);
+
+                    match pump_lock.strategy.check_positions() {
+                        PositionAction::ReducePosition(sell_amount) => {
+                            let sell_info = SellInfo {
+                                token: *mint,
+                                sell_amount,
+                                trade_type: TradeType::PumpSwap,
+                            };
+    
+                           sells.push(sell_info);
+    
+                         },
+                        PositionAction::EmergencyExit => {
+                            let sell_info = SellInfo {
+                                token: *mint,
+                                sell_amount: pump_lock.strategy.position.token_held as u64,
+                                trade_type: TradeType::PumpSwap,
+                            };
+    
+                           sells.push(sell_info);
+    
+                        },
+                        _=> {}
+                    }             
+    
+
+
+
+                }
+            }
+        },
+        PumpSwapInstruction::DepositEvent(deposit_event) => {
+            if let Some(mint) = snipes_read.pumpswap_mint_token.get(&deposit_event.pool) { 
+                if let Some(pump_swap_token) = snipes_read.pumpswap.get(mint) { 
+                    let mut pump_lock = pump_swap_token.write().await;
+
+                    let pump_swap_event = PumpswapTradeEvent {
+                        timestamp: deposit_event.timestamp as u128,
+                        base_reserve: deposit_event.pool_base_token_reserves,
+                        quote_reserves: deposit_event.pool_quote_token_reserves,
+                    };
+
+                    pump_lock.strategy.update_trade_events(pump_swap_event);
+
+                    match pump_lock.strategy.check_positions() {
+                        PositionAction::ReducePosition(sell_amount) => {
+                            let sell_info = SellInfo {
+                                token: *mint,
+                                sell_amount,
+                                trade_type: TradeType::PumpSwap,
+                            };
+    
+                           sells.push(sell_info);
+    
+                         },
+                        PositionAction::EmergencyExit => {
+                            let sell_info = SellInfo {
+                                token: *mint,
+                                sell_amount: pump_lock.strategy.position.token_held as u64,
+                                trade_type: TradeType::PumpSwap,
+                            };
+    
+                           sells.push(sell_info);
+    
+                        },
+                        _=> {}
+                    }          
+    
+                }
+            }
+        },
+        PumpSwapInstruction::SellEvent(sell_event) => {
+            if let Some(mint) = snipes_read.pumpswap_mint_token.get(&sell_event.pool) { 
+                if let Some(pump_swap_token) = snipes_read.pumpswap.get(mint) { 
+                    let mut pump_lock = pump_swap_token.write().await;
+
+                    let pump_swap_event = PumpswapTradeEvent {
+                        timestamp: sell_event.timestamp as u128,
+                        base_reserve: sell_event.pool_base_token_reserves,
+                        quote_reserves: sell_event.pool_quote_token_reserves,
+                    };
+
+                    pump_lock.strategy.update_trade_events(pump_swap_event);
+
+                    match pump_lock.strategy.check_positions() {
+                        PositionAction::ReducePosition(sell_amount) => {
+                            let sell_info = SellInfo {
+                                token: *mint,
+                                sell_amount,
+                                trade_type: TradeType::PumpSwap,
+                            };
+    
+                           sells.push(sell_info);
+    
+                         },
+                        PositionAction::EmergencyExit => {
+                            let sell_info = SellInfo {
+                                token: *mint,
+                                sell_amount: pump_lock.strategy.position.token_held as u64,
+                                trade_type: TradeType::PumpSwap,
+                            };
+    
+                           sells.push(sell_info);
+    
+                        },
+                        _=> {}
+                    }             
+    
+
+
+
+                }
+            }
+        },
+        PumpSwapInstruction::WithdrawEvent(withdraw_event) => {
+            if let Some(mint) = snipes_read.pumpswap_mint_token.get(&withdraw_event.pool) { 
+                if let Some(pump_swap_token) = snipes_read.pumpswap.get(mint) { 
+                    let mut pump_lock = pump_swap_token.write().await;
+
+                    let pump_swap_event = PumpswapTradeEvent {
+                        timestamp: withdraw_event.timestamp as u128,
+                        base_reserve: withdraw_event.pool_base_token_reserves,
+                        quote_reserves: withdraw_event.pool_quote_token_reserves,
+                    };
+
+                    pump_lock.strategy.update_trade_events(pump_swap_event);
+
+                    match pump_lock.strategy.check_positions() {
+                        PositionAction::ReducePosition(sell_amount) => {
+                            let sell_info = SellInfo {
+                                token: *mint,
+                                sell_amount,
+                                trade_type: TradeType::PumpSwap,
+                            };
+    
+                           sells.push(sell_info);
+    
+                         },
+                        PositionAction::EmergencyExit => {
+                            let sell_info = SellInfo {
+                                token: *mint,
+                                sell_amount: pump_lock.strategy.position.token_held as u64,
+                                trade_type: TradeType::PumpSwap,
+                            };
+    
+                           sells.push(sell_info);
+    
+                        },
+                        _=> {}
+                    }           
+                }
+            }
+        },
+        _=> {}
+    }
+
+    Ok(())
 }
 
 

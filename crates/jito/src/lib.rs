@@ -30,6 +30,8 @@ pub use crate::jito_auth::auth_keypair;
 
 pub mod token_authenticator;
 pub mod jito_auth;
+pub mod heartbeat;
+// pub mod deshred;
 
 #[derive(Debug, Error)]
 pub enum BlockEngineConnectionError {

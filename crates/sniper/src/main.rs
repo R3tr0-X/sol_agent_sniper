@@ -121,6 +121,7 @@ async fn main() -> eyre::Result<()> {
         .start_new_mint_worker(&mut worker_handles)
         .start_buy_sell_workers(&mut worker_handles)
         .start_update_worker(&mut worker_handles)
+        .start_token_balance_worker(&mut worker_handles)
         .start_jito_broadcast_worker(jito_clients, &mut worker_handles)
         .start_temporal_broadcast_worker(temporal_clients, &mut worker_handles);   
 

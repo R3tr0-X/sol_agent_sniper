@@ -1,5 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
+use dashmap::DashMap;
 use geyser_protos::geyser::SubscribeRequest;
 use jito::token_authenticator::ClientInterceptor;
 use jito_protos::searcher::searcher_service_client::SearcherServiceClient;
@@ -16,6 +17,7 @@ mod buy_sell;
 mod new_mints;
 mod account_worker;
 mod tx_worker;
+mod token_balance_worker;
 
 
 use solana_sdk::signature::Keypair;
@@ -31,6 +33,8 @@ pub use tx_worker::transanction_stream;
 pub use new_mints::new_mints_worker;
 pub use buy_sell::{buy_worker, sell_worker};
 pub use update_worker::update_worker;
+pub use token_balance_worker::token_balance_worker;
+
 pub struct SniperConfig {
     pub buy_amount: u64, 
     pub ape_address: Pubkey,
@@ -50,6 +54,7 @@ pub struct Executor {
     sell_broadcaster: Broadcaster<Vec<SellInfo>>,
     buy_broadcaster: Broadcaster<Vec<BuyInfo>>,
     tx_compose_broadcaster: Broadcaster<TxComposeData>,
+    token_balance_retry_map: Arc<DashMap<Pubkey, (Pubkey, u64)>>
     
 }
 
@@ -67,6 +72,7 @@ impl Executor {
             sell_broadcaster: Broadcaster::new(5),
             buy_broadcaster: Broadcaster::new(5),
             tx_compose_broadcaster: Broadcaster::new(5),
+            token_balance_retry_map: Arc::default()
         }
     }
 
@@ -141,8 +147,9 @@ impl Executor {
             self.account_map.clone(),
             self.snipes.clone(), 
             self.tx_log_broadcaster.clone(),
-            self.buy_broadcaster.clone())
-        );
+            self.buy_broadcaster.clone(),
+            self.token_balance_retry_map.clone()
+        ));
 
         worker_handles.push(new_mint_handle);
         self
@@ -181,18 +188,29 @@ impl Executor {
         info!("Starting Update Workers");
         let update_worker_handle = tokio::spawn(update_worker(
             self.rpc_client.clone(),
-            self.config.clone(), 
             self.snipes.clone(), 
             self.latest_block.clone(),
             self.account_map.clone(), 
             self.tx_log_broadcaster.clone(), 
             self.sell_broadcaster.clone(),
-            self.buy_broadcaster.clone()
         ));
 
         worker_handles.push(update_worker_handle);
         self
 
+    }
+
+    pub fn start_token_balance_worker(&mut self, worker_handles: &mut Vec<JoinHandle<anyhow::Result<()>>>) -> &mut Self {
+
+        info!("Starting Token Balance Worker");
+        let token_worker_handle = tokio::spawn(token_balance_worker(
+            self.token_balance_retry_map.clone(),
+            self.tx_log_broadcaster.clone(),
+            self.snipes.clone(),
+        ));
+
+        worker_handles.push(token_worker_handle);
+        self
     }
 
 

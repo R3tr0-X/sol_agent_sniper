@@ -5,17 +5,8 @@
 #![allow(clippy::manual_range_contains)]
 
 use num_traits::CheckedDiv;
-use serum_dex::{matching::Side, state::{EventQueueHeader, EventView, OpenOrders, Queue}};
-use solana_sdk::{program_error::ProgramError, pubkey::Pubkey};
-use solana_program::account_info::AccountInfo;
 use uint::construct_uint;
-use crate::constant::MARKET_PROGRAM;
-use crate::{
-    open_book::{
-        load_event_queue_mut, open_order_load_checked 
-    }, 
-    AmmError, AmmInfo
-};
+use crate::{AmmError, AmmInfo};
 
 
 
@@ -39,6 +30,7 @@ pub enum SwapDirection {
 /// avoid losing value on any deposit or withdrawal.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(dead_code)]
 pub enum RoundDirection {
     /// Floor the value, ie. 1.9 => 1, 1.1 => 1, 1.5 => 1
     Floor,
@@ -49,6 +41,7 @@ pub enum RoundDirection {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Calculator {}
 
+#[allow(dead_code)]
 impl Calculator {
     pub fn to_u128(val: u64) -> Result<u128, AmmError> {
         val.try_into().map_err(|_| AmmError::ConversionFailure)
@@ -404,6 +397,7 @@ impl Calculator {
 
 }
 
+#[allow(dead_code)]
 /// The invariant calculator.
 pub struct InvariantToken {
     /// Token coin
@@ -412,6 +406,7 @@ pub struct InvariantToken {
     pub token_pc: u64,
 }
 
+#[allow(dead_code)]
 impl InvariantToken {
     /// Exchange rate
     pub fn exchange_coin_to_pc(
@@ -462,6 +457,8 @@ impl InvariantToken {
     }
 }
 
+
+#[allow(dead_code)]
 /// The invariant calculator.
 pub struct InvariantPool {
     /// Token input
@@ -469,6 +466,8 @@ pub struct InvariantPool {
     /// Token total
     pub token_total: u64,
 }
+
+#[allow(dead_code)]
 impl InvariantPool {
     /// Exchange rate
     pub fn exchange_pool_to_token(

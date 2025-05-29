@@ -6,8 +6,9 @@ use tokio::sync::{
 };
 
 use solana_sdk::signer::{keypair::Keypair, Signer};
-use crate::get_buy_ix;
-use crate::utils::{Broadcaster, BuyInfo, LatestBlock, SellInfo, Snipes, TxComposeData};
+use crate::utils::{Broadcaster, BuyInfo, LatestBlock, SellInfo, Snipes, TxComposeData, TradeType};
+use crate::pumpfun_swap::{pumpswap_buy_ix, pumpswap_sell_ix};
+use crate::pumpfun::{pumpfun_buy_ix, pumpfun_sell_ix};
 
 use super::SniperConfig;
 
@@ -33,24 +34,84 @@ pub async fn sell_worker(
                         let snipes_read = snipes.read().await;
                         let mut swap_ixes = Vec::new();
                         for sell in sells.into_iter() {
-                            if let Some(raydium_token) = snipes_read.raydium.get(&sell.token) {
-                                let raydium_read = raydium_token.read().await;
 
-                                let is_pc = raydium_read.strategy.pool.is_pc;
+                            match sell.trade_type {
+                                TradeType::Raydium => {
+                                    if let Some(raydium_token) = snipes_read.raydium.get(&sell.token) {
+                                        let raydium_read = raydium_token.read().await;
+        
+                                        let is_pc = raydium_read.strategy.pool.is_pc;
+        
+                                        let amount_out = raydium_read.strategy.pool.swap(sell.sell_amount, !is_pc).unwrap();
+        
+                                        let swap_ix = raydium_read.strategy.pool.swap_ixes(
+                                            &payer.pubkey(), 
+                                            &raydium_read.token_ata, 
+                                            &raydium_read.wsol_ata, 
+                                            sell.sell_amount, 
+                                            amount_out, 
+                                            is_pc
+                                            ).unwrap();
+        
+                                        swap_ixes.push(swap_ix);
+                                    }
+                                },
+                                TradeType::Pumpfun => {
+                                    if let Some(pumpfun_token) = snipes_read.pumpfun.get(&sell.token) {
+                                        let pumpfun_read = pumpfun_token.read().await;
 
-                                let amount_out = raydium_read.strategy.pool.swap(sell.sell_amount, is_pc).unwrap();
+                                        let amount_out = pumpfun_read.strategy.pool.get_sell_price(sell.sell_amount).unwrap() as u64;
 
-                                let swap_ix = raydium_read.strategy.pool.swap_ixes(
-                                    &payer.pubkey(), 
-                                    &raydium_read.token_ata, 
-                                    &raydium_read.wsol_ata, 
-                                    sell.sell_amount, 
-                                    amount_out / 2, 
-                                    is_pc
-                                    ).unwrap();
 
-                                swap_ixes.push(swap_ix);
+                                        let sell_ix = pumpfun_sell_ix(
+                                            sell.sell_amount, 
+                                            amount_out, 
+                                            pumpfun_read.mint,
+                                            pumpfun_read.bonding_curve,
+                                            pumpfun_read.associated_bonding_curve,
+                                            pumpfun_read.token_ata,
+                                            payer.as_ref(),
+                                        ).unwrap();
+
+                                        swap_ixes.push(sell_ix);
+
+                                    }
+
+                                },
+                                TradeType::PumpSwap => {
+                                    if let Some(pumpswap_token) = snipes_read.pumpswap.get(&sell.token) {
+                                        let pumpswap_read = pumpswap_token.read().await;
+
+                                        let amount_out = pumpswap_read.strategy.pool.swap(sell.sell_amount, !pumpswap_read.strategy.pool.is_base);
+
+                                        let (base_token_account, quote_token_account) = if pumpswap_read.strategy.pool.is_base {
+                                            (pumpswap_read.token_ata, pumpswap_read.wsol_ata)
+                                        } else {
+                                            (pumpswap_read.wsol_ata, pumpswap_read.token_ata)
+                                        };
+
+                                        let sell_ix = pumpswap_sell_ix(
+                                            sell.sell_amount, 
+                                            amount_out, 
+                                            pumpswap_read.strategy.pool.pool_address,
+                                            payer.pubkey(),
+                                            pumpswap_read.strategy.pool.base_mint,
+                                            pumpswap_read.strategy.pool.quote_mint,
+                                            base_token_account, 
+                                            quote_token_account,
+                                            pumpswap_read.strategy.pool.pool_base_token_account,
+                                            pumpswap_read.strategy.pool.pool_quote_token_account,
+                                            pumpswap_read.base_token_program,
+                                            pumpswap_read.quote_token_program,
+                                        ).unwrap();
+
+                                        swap_ixes.push(sell_ix);
+
+                                    } 
+                                },
                             }
+
+                            
 
 
                         }
@@ -105,7 +166,7 @@ pub async fn buy_worker(
                         for buy in buys.into_iter() {
 
                             match buy.trade_type {
-                                crate::utils::TradeType::Raydium =>  {
+                                TradeType::Raydium =>  {
                                     if let Some(raydium_token) = snipes_read.raydium.get(&buy.token) {
                                         let raydium_read = raydium_token.read().await;
         
@@ -125,13 +186,13 @@ pub async fn buy_worker(
                                     }
 
                                 },
-                                crate::utils::TradeType::Pumpfun => {
+                                TradeType::Pumpfun => {
                                     if let Some(pumpfun_token) = snipes_read.pumpfun.get(&buy.token) {
                                         let pumpfun_read = pumpfun_token.read().await;
 
-                                        let amount_out = pumpfun_read.pool.get_buy_price(buy.buy_amount).unwrap();
+                                        let amount_out = pumpfun_read.strategy.pool.get_buy_price(buy.buy_amount).unwrap();
 
-                                        let buy_ix = get_buy_ix(
+                                        let buy_ix = pumpfun_buy_ix(
                                             amount_out as u64, 
                                             buy.buy_amount,
                                             pumpfun_read.mint,
@@ -145,8 +206,40 @@ pub async fn buy_worker(
 
                                     }
                                 },
-                            }                        
+                                TradeType::PumpSwap => {
+                                    if let Some(pumpswap_token) = snipes_read.pumpswap.get(&buy.token) {
+                                        let pumpswap_read = pumpswap_token.read().await;
 
+                                        let amount_out = pumpswap_read.strategy.pool.swap(buy.buy_amount, pumpswap_read.strategy.pool.is_base);
+
+                                        let (base_token_account, quote_token_account) = if pumpswap_read.strategy.pool.is_base {
+                                            (pumpswap_read.token_ata, pumpswap_read.wsol_ata)
+                                        } else {
+                                            (pumpswap_read.wsol_ata, pumpswap_read.token_ata)
+                                        };
+
+                                        let buy_ix = pumpswap_buy_ix(
+                                            amount_out, 
+                                            buy.buy_amount, 
+                                            pumpswap_read.strategy.pool.pool_address,
+                                            payer.pubkey(),
+                                            pumpswap_read.strategy.pool.base_mint,
+                                            pumpswap_read.strategy.pool.quote_mint,
+                                            base_token_account, 
+                                            quote_token_account,
+                                            pumpswap_read.strategy.pool.pool_base_token_account,
+                                            pumpswap_read.strategy.pool.pool_quote_token_account,
+                                            pumpswap_read.base_token_program,
+                                            pumpswap_read.quote_token_program,
+                                        ).unwrap();
+
+                                        swap_ixes.push(buy_ix);
+
+                                    }                                    
+                                    
+                                }
+
+                            }                      
 
                         }
 

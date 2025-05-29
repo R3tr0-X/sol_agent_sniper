@@ -15,7 +15,9 @@ fn main() {
                 "protos/packet.proto",
                 "protos/relayer.proto",
                 "protos/searcher.proto",
+                "protos/trace_shred.proto",
                 "protos/shared.proto",
+                "protos/shredstream.proto",
             ],
             &["protos"],
         )
