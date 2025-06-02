@@ -61,6 +61,15 @@ pub struct RaydiumNewToken {
 }
 
 
+#[derive(Default, Clone)]
+pub struct LaunchLabToken {
+	pub strategy: RaydiumV4PositionProtector,
+	pub mint: Pubkey,
+	pub token_ata: Pubkey,
+	pub wsol_ata: Pubkey,	
+}
+
+
 
 #[derive(Default)]
 pub struct Snipes {

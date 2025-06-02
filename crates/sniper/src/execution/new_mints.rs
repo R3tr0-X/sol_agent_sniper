@@ -6,11 +6,19 @@ use std::sync::Arc;
 use dashmap::DashMap;
 
 use solana_sdk::{program_pack::Pack, pubkey::Pubkey};
-use crate::{decode_pumpfun_account, pumpfun_swap::{
+use crate::{
+    decode_pumpfun_account, 
+    pumpfun_swap::{
         create_pool::{CreatePool, CreatePoolInstructionAccounts}, create_pool_event::CreatePoolEvent, decode_pumpswap_account, decode_pumpswap_instruction, PumpSwapAccount, PumpSwapInstruction, PumpSwapPool
-    }, utils::{
-    AccountMap, BlockTxLogs, Broadcaster, BuyInfo, PumpFunSnipe, PumpSwapPosition, PumpSwapPositionProtector, PumpSwapSnipe, PumpfunPosition, PumpfunPositionProtector, RaydiumNewToken, RaydiumV4Position, RaydiumV4PositionProtector, Snipes, TradeType
-    }, CreateInstructionAccounts};
+    }, 
+    launch_lab::{
+        RaydiumLaunchpadInstruction, pool_creation_event::PoolCreateEvent, InitializeInstructionAccounts
+    }, 
+    utils::{
+        AccountMap, BlockTxLogs, Broadcaster, BuyInfo, PumpFunSnipe, PumpSwapPosition, PumpSwapPositionProtector, PumpSwapSnipe, PumpfunPosition, PumpfunPositionProtector, RaydiumNewToken, RaydiumV4Position, RaydiumV4PositionProtector, Snipes, TradeType
+    }, 
+    CreateInstructionAccounts
+};
 use arraydeque::ArrayDeque;
 use raydium::{decode_raydiumv4_account, decode_raydiumv4_instruction, get_keys_for_market, get_queue_data, 
     Initialize2, Initialize2InstructionAccounts, 
@@ -494,4 +502,91 @@ pub async fn handle_pumpswap(
 
     Ok(())
 
+}
+
+
+
+
+pub async fn handle_launchlab(
+    rpc_client: Arc<RpcClient>,
+    account_map: Arc<AccountMap>,
+    snipes: Arc<RwLock<Snipes>>,
+    mut raydium_token: RaydiumNewToken,
+    addrs: Initialize2InstructionAccounts,
+    is_pc: bool,
+    buy_amount: u64,
+) -> anyhow::Result<()> {
+
+    let pool_account = account_map.cache_get(&addrs.amm).expect("error getting pool state");
+    let open_order_account = account_map.cache_get(&addrs.amm_open_orders).expect("error geting open order state");
+    let market_account = account_map.cache_get(&addrs.serum_market).expect("eror getting market state");
+    
+    let mut snipe_write = snipes.write().await;
+
+          
+    let mut pool = RaydiumV4Pool::default();
+    pool.pool_addr = addrs.amm;
+    pool.is_pc = is_pc;
+
+    if let Some(decoded_account) = decode_raydiumv4_account(&pool_account) {
+        match decoded_account {
+            RaydiumAmmV4Account::AmmInfo(pool_state) => {                
+                let pc_data = account_map.cache_get(&pool_state.pc_vault).expect("error pd data");
+                let coin_data  = account_map.cache_get(&pool_state.coin_vault).expect("error coin data");
+
+                let (mut market_pubkeys, open_orders, event_queue_addr) = get_keys_for_market(
+                    rpc_client.as_ref(),
+                    &pool_state.market,
+                    &pool_state.open_orders,
+                    Some(&open_order_account),
+                    Some(&market_account)
+                ).await.unwrap();
+
+                let event_queue_account = account_map.cache_get(&market_pubkeys.event_q).expect("error geting queue states");
+
+                get_queue_data(
+                    rpc_client.as_ref(), 
+                    &mut market_pubkeys, 
+                    event_queue_addr, 
+                    open_orders, 
+                    &pool_state.open_orders,
+                    Some(&event_queue_account)
+                ).await.unwrap();  
+
+                pool.pc_mint_amount = spl_token::state::Account::unpack(&pc_data.data)?.amount;
+                pool.coin_mint_amount = spl_token::state::Account::unpack(&coin_data.data)?.amount;
+                pool.update(pool_state, market_pubkeys);
+
+                let token_out = pool.swap(buy_amount, pool.is_pc).unwrap();
+                let entry_price = pool.get_price(pool.is_pc).unwrap();                                                       
+
+                let mut position = RaydiumV4Position::default();
+                position.size =   buy_amount as f64 / LAMPORTS_PER_SOL as f64;
+                position.token_held = token_out as f64;
+                position.entry_price = entry_price as f64;
+
+                let strategy = RaydiumV4PositionProtector::new(
+                    pool, 
+                    position, 
+                    0.6, 
+                    0.2, 
+                    0.8
+                );
+
+                raydium_token.strategy = strategy;
+
+
+                snipe_write.raydium.insert(raydium_token.mint, raydium_token.into());
+                log::info!("Added Raydium Pool 🔥: {}", addrs.amm);
+                drop(snipe_write);
+
+                   
+                }
+                _=> {}
+            }
+        
+
+    }
+
+    Ok(())
 }

@@ -4,6 +4,7 @@ use sol_agent_sniper::{
   SniperConfig, Executor, 
   RequestWithFilters,
   auth_keypair,
+  LAUNCHLAB_PROGRAM_ID,
   LAMPORTS_PER_SOL,
   PUMPFUN_PROGRAM
 };
@@ -77,6 +78,7 @@ async fn main() -> eyre::Result<()> {
         .add_account_owner(PUMPFUN_PROGRAM.to_string()) 
         .add_account_owner(AMM_PROGRAM.to_string())
         .add_account_owner(MARKET_PROGRAM.to_string())
+        .add_account_owner(LAUNCHLAB_PROGRAM_ID.to_string())
         .add_account_owner(spl_token::id().to_string()).clone();
 
     let block_request = request_filter.subscribe_request().unwrap();

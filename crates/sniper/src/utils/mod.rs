@@ -9,6 +9,7 @@ mod embed;
 mod subscribe_request;
 mod pumpfun_postion_protection; 
 mod pumpswap_position_protection;
+mod launchlab_postion_protector;
 mod position_common;
 mod index_transfer;
 
