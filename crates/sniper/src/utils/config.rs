@@ -42,6 +42,7 @@ pub struct Config {
     pub ape_wallet: ApeWallet,
     pub jito_endpoints: HashMap<String, String>,
     pub temporal_endpoints: HashMap<String, String>,
+    pub oslot_endpoints: HashMap<String, String>,
     pub snipe_setting: SnipeSetting
     
 }

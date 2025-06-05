@@ -83,12 +83,9 @@ async fn main() -> eyre::Result<()> {
 
     let block_request = request_filter.subscribe_request().unwrap();
     let account_request = request_filter.account_subscribe_request().unwrap();
-    let tx_request = request_filter.transaction_subscribe_request().unwrap();
+    let tx_request = request_filter.transaction_subscribe_request().unwrap();   
 
-    
-    
-
-    log::info!("creating jito clients");
+    log::info!("creating Jito clients");
     // Jito Clients 
     let mut jito_clients = HashMap::new();
     for (region, endpoint) in config.jito_endpoints {
@@ -103,15 +100,20 @@ async fn main() -> eyre::Result<()> {
         }
     }
 
-    log::info!("creating temporal clients");
+    log::info!("creating Temporal clients");
     // Temporal Clients 
     let mut temporal_clients = HashMap::new();
     for (region, endpoint) in config.temporal_endpoints {
         temporal_clients.insert(region, Arc::new(RpcClient::new(endpoint)));
     }
-    
-    
 
+     log::info!("creating 0slot clients");
+    // Temporal Clients 
+    let mut oslot_clients = HashMap::new();
+    for (region, endpoint) in config.oslot_endpoints {
+        oslot_clients.insert(region, Arc::new(RpcClient::new(endpoint)));
+    }
+    
     info!("Starting Sniper Executor");
    
    let mut executor = Executor::new(signer.clone(), rpc_client.clone(), sniper_config.clone());
@@ -125,9 +127,9 @@ async fn main() -> eyre::Result<()> {
         .start_update_worker(&mut worker_handles)
         .start_token_balance_worker(&mut worker_handles)
         .start_jito_broadcast_worker(jito_clients, &mut worker_handles)
-        .start_temporal_broadcast_worker(temporal_clients, &mut worker_handles);   
-
-
+        .start_temporal_broadcast_worker(temporal_clients, &mut worker_handles) 
+        .start_oslot_broadcast_worker(oslot_clients, &mut worker_handles);
+        
 
       
     // Checking workers, logging if some close

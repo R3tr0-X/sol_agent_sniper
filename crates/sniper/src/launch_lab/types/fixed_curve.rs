@@ -13,11 +13,11 @@ pub struct FixedCurve {
 
 pub fn fixed_curve_swap(pool: &LaunchLabPool, amount: u64, is_base: bool) -> u64 {
     match is_base{
-        true => {
-            return base_exact_out(pool.virtual_base, pool.virtual_quote, amount)
-        },
         false => {
-            return quote_exact_out(pool.virtual_base, pool.virtual_quote, amount)
+            return base_exact_in(pool.virtual_base, pool.virtual_quote, amount)
+        },
+        true => {
+            return quote_exact_in(pool.virtual_base, pool.virtual_quote, amount)
         },
     }
 }

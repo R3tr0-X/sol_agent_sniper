@@ -9,7 +9,7 @@ use solana_sdk::pubkey::Pubkey;
 use tonic::service::interceptor::InterceptedService;
 use tonic::transport::Channel;
 
-use crate::broadcast::{jito_broadcaster_worker, temporal_broadcaster_worker};
+use crate::broadcast::{jito_broadcaster_worker, oslot_broadcaster_worker, temporal_broadcaster_worker};
 
 mod geyser_stream;
 mod update_worker;
@@ -245,6 +245,22 @@ impl Executor {
         );
 
         worker_handles.push(temporal_handler);
+        self
+    }
+
+    pub fn start_oslot_broadcast_worker(&mut self, 
+        clients: HashMap<String, Arc<RpcClient>>,
+        worker_handles: &mut Vec<JoinHandle<anyhow::Result<()>>>
+    ) -> &mut Self {
+
+        info!("Starting Temporal Broadcaster Worker");
+        let oslot_handler = tokio::spawn(
+            oslot_broadcaster_worker(
+                Arc::new(clients), 
+                self.tx_compose_broadcaster.clone())
+        );
+
+        worker_handles.push(oslot_handler);
         self
     }
         

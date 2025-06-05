@@ -34,6 +34,13 @@ temporal_pitt = "https://pit1.secure.nozomi.temporal.xyz/?c=0b80c548-c7d8-4f85-8
 temporal_ewr = "https://ewr1.secure.nozomi.temporal.xyz/?c=0b80c548-c7d8-4f85-8cd2-d47e1ec0689b"
 
 
+[oslot_endpoints]
+oslot_ams = "https://ams1.secure.nozomi.temporal.xyz/?c=0b80c548-c7d8-4f85-8cd2-d47e1ec0689b" 
+oslot_fra = "https://fra2.secure.nozomi.temporal.xyz/?c=0b80c548-c7d8-4f85-8cd2-d47e1ec0689b" 
+oslot_pitt = "https://pit1.secure.nozomi.temporal.xyz/?c=0b80c548-c7d8-4f85-8cd2-d47e1ec0689b" 
+oslot_ewr = "https://ewr1.secure.nozomi.temporal.xyz/?c=0b80c548-c7d8-4f85-8cd2-d47e1ec0689b"
+
+
 [snipe_setting]
 tip = 0.001
 buy_amount = 0.1

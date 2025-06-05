@@ -15,11 +15,11 @@ pub struct ConstantCurve {
 
 pub fn constant_curve_swap(pool: &LaunchLabPool, amount: u64, is_base: bool) -> u64 {
     match is_base{
-        true => {
-            return base_exact_out(pool.virtual_base, pool.virtual_quote, pool.real_base, pool.real_quote, amount)
-        },
         false => {
-            return quote_exact_out(pool.virtual_base, pool.virtual_quote, pool.real_base, pool.real_quote, amount)
+            return base_exact_in(pool.virtual_base, pool.virtual_quote, pool.real_base, pool.real_quote, amount)
+        },
+        true => {
+            return quote_exact_in(pool.virtual_base, pool.virtual_quote, pool.real_base, pool.real_quote, amount)
         },
     }
 }

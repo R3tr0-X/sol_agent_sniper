@@ -61,9 +61,11 @@ pub async fn new_mints_worker(
                             if let Some(launchlab_ix) = decode_launchlab_instructions(&instruction) {
                                 match launchlab_ix.data {
                                     RaydiumLaunchpadInstruction::Initialize(initialize) => {
-                                        log::info!("LaunchLab Initialize 🔥");
                                         let accounts_meta = launchlab_ix.accounts;
                                         let addrs = Initialize::arrange_accounts(&accounts_meta).unwrap();
+
+                                        log::info!("New LaunchLab Initialize 🔥 --> Pool: {:?} ", &addrs.pool_state);
+                                        
 
                                         let mut launchlab_token = LaunchLabToken::default();
 
@@ -87,6 +89,8 @@ pub async fn new_mints_worker(
                                             trade_type: TradeType::LaunchLab,
                                             token: launchlab_token.mint
                                         };
+                                                                    
+                                        log::info!("🔥 New LaunchLab Token: {}", launchlab_token.mint);
                                         buys.push(buy_info);
 
 
@@ -112,9 +116,11 @@ pub async fn new_mints_worker(
                             if let Some(raydium_ix) = decode_raydiumv4_instruction(&instruction) {
                                 match raydium_ix.data {
                                     RaydiumAmmV4Instruction::Initialize2(_initialize2) => {
-                                        log::info!("RaydiumV4 Initialize2 🔥");
+
                                         let accounts_meta = raydium_ix.accounts;
                                         let addrs = Initialize2::arrange_accounts(&accounts_meta).unwrap();
+                                        log::info!("RaydiumV4 Initialize2 🔥 --> Pool: {:?}" , &addrs.amm);
+                                        
 
                                         let mut raydium_token = RaydiumNewToken::default();
                                         let is_pc;
@@ -139,6 +145,7 @@ pub async fn new_mints_worker(
                                             trade_type: TradeType::Raydium,
                                             token: raydium_token.mint
                                         };
+                                        log::info!("🔥 New Raydium Token: {}", raydium_token.mint);
                                         buys.push(buy_info);
 
                                       
@@ -164,16 +171,12 @@ pub async fn new_mints_worker(
                             if let Some(pumpfun_swap_ix) = decode_pumpswap_instruction(&instruction) {
                               match pumpfun_swap_ix.data {
                                  PumpSwapInstruction::CreatePool(_create_pool) => {
-                                    log::info!("New PumpSwap Create 🔥");
 
                                     let accounts_meta = pumpfun_swap_ix.accounts;
                                     let addrs = CreatePool::arrange_accounts(&accounts_meta).unwrap();
-
-                                    
-
-                                    let mut pumpswap_token = PumpSwapSnipe::default();
-                                    
-
+                                    log::info!("New PumpSwap Create 🔥 --> Pool: {:?}", addrs.pool);                                  
+                                  
+                                    let mut pumpswap_token = PumpSwapSnipe::default();                                   
 
                                     if addrs.base_mint == SOLC_MINT {
                                         pumpswap_token.strategy.pool.is_base = true;
@@ -193,6 +196,7 @@ pub async fn new_mints_worker(
                                         trade_type: TradeType::PumpSwap,
                                         token: pumpswap_token.mint
                                     };
+                                    log::info!("🔥 New PumpSwapToken: {}", pumpswap_token.mint);
                                     buys.push(buy_info);
 
 
@@ -371,7 +375,7 @@ pub async fn handle_raydium(
 
 
                     snipe_write.raydium.insert(raydium_token.mint, raydium_token.into());
-                    log::info!("Added Raydium Pool 🔥: {}", addrs.amm);
+                    log::info!("Added Raydium Pool ✅ : {}", addrs.amm);
                     drop(snipe_write);
 
                     
@@ -430,7 +434,7 @@ pub async fn handle_raydium(
 
 
                     snipe_write.raydium.insert(raydium_token.mint, raydium_token.into());
-                    log::info!("Added Raydium Pool 🔥: {}", addrs.amm);
+                    log::info!("Added Raydium Pool ✅ : {}", addrs.amm);
                     drop(snipe_write);
 
                     
@@ -487,7 +491,7 @@ pub async fn handle_pumpfun(
 
                     // Insert New Pumpfun Token //
                     snipe_write.pumpfun.insert(pumpfun_token.mint, pumpfun_token.into()).unwrap();
-                    log::info!("Added Pumpfun Bonding Curve 🔥: {}", addrs.bonding_curve);
+                    log::info!("Added Pumpfun Bonding Curve ✅ : {}", addrs.bonding_curve);
                 },
             }
         }
@@ -550,7 +554,7 @@ pub async fn handle_pumpswap(
                     // Insert New Pumpfun Token //
                     snipe_write.pumpswap_mint_token.insert(addrs.pool, pumpswap_token.mint).unwrap();
                     snipe_write.pumpswap.insert(pumpswap_token.mint, pumpswap_token.into()).unwrap();
-                    log::info!("Added PumpSwap Pool 🔥: {}", addrs.pool);
+                    log::info!("Added PumpSwap Pool ✅ : {}", addrs.pool);
                 },
             }
         }
@@ -606,7 +610,7 @@ pub async fn handle_pumpswap(
                     // Insert New Pumpfun Token //
                     snipe_write.pumpswap_mint_token.insert(addrs.pool, pumpswap_token.mint).unwrap();
                     snipe_write.pumpswap.insert(pumpswap_token.mint, pumpswap_token.into()).unwrap();
-                    log::info!("Added PumpSwap Pool 🔥: {}", addrs.pool);
+                    log::info!("Added PumpSwap Pool ✅ : {}", addrs.pool);
                 },
             }
         }               

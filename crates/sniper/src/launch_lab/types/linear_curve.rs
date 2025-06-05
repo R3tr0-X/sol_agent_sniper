@@ -13,11 +13,11 @@ pub struct LinearCurve {
 
 pub fn linear_curve_swap(pool: &LaunchLabPool, amount: u64, is_base: bool) -> u64 {
     match is_base{
-        true => {
-            return base_exact_out(pool.real_base, pool.real_quote, pool.virtual_base, amount)
-        },
         false => {
-            return quote_exact_out(pool.real_base, pool.real_quote, pool.virtual_base, amount)
+            return base_exact_in(pool.real_base, pool.real_quote, pool.virtual_base, amount)
+        },
+        true => {
+            return quote_exact_in(pool.real_base, pool.real_quote, pool.virtual_base, amount)
         },
     }
 }
