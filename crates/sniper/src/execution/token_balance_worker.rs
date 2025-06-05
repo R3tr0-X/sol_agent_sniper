@@ -55,6 +55,8 @@ pub async fn token_balance_worker(
                                             log::info!("Mev Auction Failed: {:?}", token.value().0);
                                         } else if let Some(_raydium_token) = snipe_write.raydium.get(&token.value().0) {
                                             log::info!("Mev Auction Failed: {:?}", token.value().0);
+                                        } else if let Some(_launchlab_token) = snipe_write.launchlab.get(&token.value().0) {
+                                            log::info!("Mev Auction Failed: {:?}", token.value().0);
                                         }
 
                                        }
@@ -75,6 +77,8 @@ pub async fn token_balance_worker(
                                         }  else if let Some(_pumpswap_token) = snipe_write.pumpswap.get(&token.value().0) {
                                             log::info!("Mev Auction Failed: {:?}", token.value().0);
                                         } else if let Some(_raydium_token) = snipe_write.raydium.get(&token.value().0) {
+                                            log::info!("Mev Auction Failed: {:?}", token.value().0);
+                                        } else if let Some(_launchlab_token) = snipe_write.launchlab.get(&token.value().0) {
                                             log::info!("Mev Auction Failed: {:?}", token.value().0);
                                         }
 
@@ -118,6 +122,9 @@ pub async fn update_remove(
         } else if let Some(raydium_token) = snipe_read.raydium.get(&mint) {
             let mut raydium_write =  raydium_token.write().await;
             raydium_write.strategy.position.token_held = token_amount as f64;
+        } else if let Some(launchlab_token) = snipe_read.launchlab.get(&mint) {
+            let mut launchlab_write = launchlab_token.write().await;
+            launchlab_write.strategy.position.token_held = token_amount as f64;
         }
     }
 }

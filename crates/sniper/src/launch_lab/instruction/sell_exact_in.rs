@@ -1,9 +1,14 @@
 use carbon_core::{borsh, CarbonDeserialize};
+use carbon_core::borsh::BorshSerialize;
 use solana_sdk::pubkey::Pubkey;
-use solana_sdk::instruction::AccountMeta;
+use solana_sdk::instruction::{AccountMeta, Instruction};
+use anyhow::Result;
+use super::super::{LAUNCHLAB_EVENT_AUTHORITY, LAUNCHLAB_GLOBAL_CONFIG, LAUNCHLAB_PROGRAM_ID};
+
+const DISCRIMINATOR: &str = "0x9527de9bd37c981a";
 
 #[derive(
-    CarbonDeserialize, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq, Clone, Hash,
+    CarbonDeserialize, BorshSerialize, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq, Clone, Hash,
 )]
 #[carbon(discriminator = "0x9527de9bd37c981a")]
 pub struct SellExactIn {
@@ -61,4 +66,64 @@ impl carbon_core::deserialize::ArrangeAccounts for SellExactIn {
             program: program.pubkey,
         })
     }
+}
+
+
+
+
+
+pub fn launchlab_sell_exact_in_ix(
+    amount_in: u64,
+    minimum_amount_out: u64,
+    share_fee_rate: u64,
+    payer: Pubkey, 
+    authority: Pubkey, 
+    platform_conifg: Pubkey,
+    pool_state: Pubkey,
+    user_base_token: Pubkey,
+    user_quote_token: Pubkey,
+    base_vault: Pubkey,
+    quote_vault: Pubkey, 
+    base_token_mint: Pubkey,
+    quote_token_mint: Pubkey,
+    base_token_program: Pubkey,
+    quote_token_program: Pubkey, 
+) -> Result<Instruction> {
+
+    let mut data = hex::decode(DISCRIMINATOR.trim_start_matches("0x"))?;
+    let mut serialized_data: Vec<u8> = Vec::new();
+    
+    // data of ix
+    let sell_layout = SellExactIn {
+        amount_in,
+        minimum_amount_out,
+        share_fee_rate,
+    };
+
+    sell_layout.serialize(&mut serialized_data).unwrap();
+    data.extend_from_slice(&serialized_data);
+
+    // println!("{:?}", concatenated_data);
+    let instruction_accounts = vec![
+        AccountMeta::new(payer, true),
+        AccountMeta::new_readonly(authority, false),
+        AccountMeta::new_readonly(LAUNCHLAB_GLOBAL_CONFIG, false),
+        AccountMeta::new_readonly(platform_conifg, false),
+        AccountMeta::new(pool_state, false),
+        AccountMeta::new(user_base_token, false),
+        AccountMeta::new(user_quote_token, false),
+        AccountMeta::new(base_vault, false),
+        AccountMeta::new(quote_vault, false),
+        AccountMeta::new_readonly(base_token_mint, false),
+        AccountMeta::new_readonly(quote_token_mint, false),
+        AccountMeta::new_readonly(base_token_program, false),
+        AccountMeta::new_readonly(quote_token_program, false),
+        AccountMeta::new_readonly(LAUNCHLAB_EVENT_AUTHORITY, false),
+        AccountMeta::new_readonly(LAUNCHLAB_PROGRAM_ID, false),
+       
+    ];
+    let ix_final =
+        Instruction::new_with_bytes(LAUNCHLAB_PROGRAM_ID, &data, instruction_accounts);
+
+    Ok(ix_final)
 }

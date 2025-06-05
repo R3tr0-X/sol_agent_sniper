@@ -7,19 +7,19 @@ use dashmap::DashMap;
 
 use solana_sdk::{program_pack::Pack, pubkey::Pubkey};
 use crate::{
-    decode_pumpfun_account, 
-    pumpfun_swap::{
+    decode_pumpfun_account, launch_lab::{
+        decode_launchlab_account, decode_launchlab_instructions, 
+        initialize::Initialize, 
+        InitializeInstructionAccounts, 
+        LaunchLabPool, RaydiumLaunchpadAccount, RaydiumLaunchpadInstruction
+    }, pumpfun_swap::{
         create_pool::{CreatePool, CreatePoolInstructionAccounts}, create_pool_event::CreatePoolEvent, decode_pumpswap_account, decode_pumpswap_instruction, PumpSwapAccount, PumpSwapInstruction, PumpSwapPool
-    }, 
-    launch_lab::{
-        RaydiumLaunchpadInstruction, pool_creation_event::PoolCreateEvent, InitializeInstructionAccounts
-    }, 
-    utils::{
-        AccountMap, BlockTxLogs, Broadcaster, BuyInfo, PumpFunSnipe, PumpSwapPosition, PumpSwapPositionProtector, PumpSwapSnipe, PumpfunPosition, PumpfunPositionProtector, RaydiumNewToken, RaydiumV4Position, RaydiumV4PositionProtector, Snipes, TradeType
-    }, 
-    CreateInstructionAccounts
+    }, utils::{
+        AccountMap, BlockTxLogs, Broadcaster, BuyInfo, LaunchLabPosition, LaunchLabPositionProtector, LaunchLabToken, PumpFunSnipe, PumpSwapPosition, PumpSwapPositionProtector, PumpSwapSnipe, PumpfunPosition, PumpfunPositionProtector, RaydiumNewToken, RaydiumV4Position, RaydiumV4PositionProtector, Snipes, TradeType
+    }, CreateInstructionAccounts, WSOL
 };
 use arraydeque::ArrayDeque;
+
 use raydium::{decode_raydiumv4_account, decode_raydiumv4_instruction, get_keys_for_market, get_queue_data, 
     Initialize2, Initialize2InstructionAccounts, 
     RaydiumAmmV4Account, RaydiumAmmV4Instruction, RaydiumV4Pool, SOLC_MINT};
@@ -41,9 +41,8 @@ pub async fn new_mints_worker(
 
 
     let mut handler: ArrayDeque<JoinHandle<anyhow::Result<()>>, 20, arraydeque::Saturating>  = ArrayDeque::new();
-    let event_cache = Arc::new(DashMap::with_capacity(4));
-
     
+    let pumpswap_event_cache = Arc::new(DashMap::with_capacity(4));  
 
     loop {
         tokio::select! {
@@ -59,16 +58,66 @@ pub async fn new_mints_worker(
                         let mut buys = Vec::new();
                         let mut count = 0;
                         for instruction in instructions.into_iter() {
+                            if let Some(launchlab_ix) = decode_launchlab_instructions(&instruction) {
+                                match launchlab_ix.data {
+                                    RaydiumLaunchpadInstruction::Initialize(initialize) => {
+                                        log::info!("LaunchLab Initialize 🔥");
+                                        let accounts_meta = launchlab_ix.accounts;
+                                        let addrs = Initialize::arrange_accounts(&accounts_meta).unwrap();
+
+                                        let mut launchlab_token = LaunchLabToken::default();
+
+                                        if &addrs.base_mint == &WSOL {
+                                            launchlab_token.mint = addrs.base_mint;
+
+                                            launchlab_token.token_ata =  spl_associated_token_account::get_associated_token_address(&config.ape_address, &addrs.base_mint);
+                                            launchlab_token.wsol_ata = spl_associated_token_account::get_associated_token_address(&config.ape_address, &addrs.quote_mint);
+
+                                        } else {
+                                            launchlab_token.mint = addrs.base_mint;
+
+                                            launchlab_token.token_ata =  spl_associated_token_account::get_associated_token_address(&config.ape_address, &addrs.quote_mint);
+                                            launchlab_token.wsol_ata = spl_associated_token_account::get_associated_token_address(&config.ape_address, &addrs.base_mint);
+                                        }
+
+                                        token_map.insert(launchlab_token.token_ata, (launchlab_token.mint, 0));
+
+                                        let buy_info = BuyInfo {
+                                            buy_amount: config.buy_amount,
+                                            trade_type: TradeType::LaunchLab,
+                                            token: launchlab_token.mint
+                                        };
+                                        buys.push(buy_info);
+
+
+                                        let _ = handler.push_back(
+                                            tokio::spawn(handle_launchlab(
+                                                account_map.clone(),
+                                                snipes.clone(), 
+                                                launchlab_token, 
+                                                addrs,
+                                                initialize,
+                                                config.buy_amount
+                                            ))
+                                        );
+                                    }
+                                    // RaydiumLaunchpadInstruction::PoolCreateEvent(create_event) => {
+                                    //     launchlab_event_cache.insert(create_event.pool_state, create_event);
+                                    // }
+                                    _=> {}
+                                }
+                            }
+
+
                             if let Some(raydium_ix) = decode_raydiumv4_instruction(&instruction) {
                                 match raydium_ix.data {
                                     RaydiumAmmV4Instruction::Initialize2(_initialize2) => {
-                                        log::info!("Initialize2 🔥");
+                                        log::info!("RaydiumV4 Initialize2 🔥");
                                         let accounts_meta = raydium_ix.accounts;
                                         let addrs = Initialize2::arrange_accounts(&accounts_meta).unwrap();
 
                                         let mut raydium_token = RaydiumNewToken::default();
                                         let is_pc;
-
 
                                         if &addrs.pc_mint == &SOLC_MINT {
                                             raydium_token.mint = addrs.coin_mint;
@@ -92,10 +141,7 @@ pub async fn new_mints_worker(
                                         };
                                         buys.push(buy_info);
 
-
-                                       
-
-
+                                      
                                         let _ = handler.push_back(
                                             tokio::spawn(handle_raydium(
                                                 rpc_client.clone(), 
@@ -123,13 +169,10 @@ pub async fn new_mints_worker(
                                     let accounts_meta = pumpfun_swap_ix.accounts;
                                     let addrs = CreatePool::arrange_accounts(&accounts_meta).unwrap();
 
+                                    
+
                                     let mut pumpswap_token = PumpSwapSnipe::default();
-                                    let buy_info = BuyInfo {
-                                        buy_amount: config.buy_amount,
-                                        trade_type: TradeType::PumpSwap,
-                                        token: pumpswap_token.mint
-                                    };
-                                    buys.push(buy_info);
+                                    
 
 
                                     if addrs.base_mint == SOLC_MINT {
@@ -143,8 +186,14 @@ pub async fn new_mints_worker(
                                         pumpswap_token.wsol_ata = spl_associated_token_account::get_associated_token_address(&config.ape_address, &addrs.quote_mint);
                                     }
 
+                                    token_map.insert(pumpswap_token.token_ata, (pumpswap_token.mint, 0));
 
-
+                                    let buy_info = BuyInfo {
+                                        buy_amount: config.buy_amount,
+                                        trade_type: TradeType::PumpSwap,
+                                        token: pumpswap_token.mint
+                                    };
+                                    buys.push(buy_info);
 
 
                                     let _ = handler.push_back(
@@ -154,13 +203,13 @@ pub async fn new_mints_worker(
                                             pumpswap_token, 
                                             addrs, 
                                             config.buy_amount,
-                                            event_cache.clone()
+                                            pumpswap_event_cache.clone()
                                         ))
                                     );    
 
                                  },
                                  PumpSwapInstruction::CreatePoolEvent(event) => {
-                                    event_cache.insert(event.pool, event);
+                                    pumpswap_event_cache.insert(event.pool, event);
                                  },
                                  _=> {}
                                 
@@ -268,65 +317,129 @@ pub async fn handle_raydium(
     pool.pool_addr = addrs.amm;
     pool.is_pc = is_pc;
 
-    if let Some(decoded_account) = decode_raydiumv4_account(&pool_account) {
-        match decoded_account {
-            RaydiumAmmV4Account::AmmInfo(pool_state) => {                
-                let pc_data = account_map.cache_get(&pool_state.pc_vault).expect("error pd data");
-                let coin_data  = account_map.cache_get(&pool_state.coin_vault).expect("error coin data");
+    if let Some(launchlab_token) = snipe_write.launchlab.remove(&raydium_token.mint) {
+        if let Some(decoded_account) = decode_raydiumv4_account(&pool_account) {
+            match decoded_account {
+                RaydiumAmmV4Account::AmmInfo(pool_state) => {    
 
-                let (mut market_pubkeys, open_orders, event_queue_addr) = get_keys_for_market(
-                    rpc_client.as_ref(),
-                    &pool_state.market,
-                    &pool_state.open_orders,
-                    Some(&open_order_account),
-                    Some(&market_account)
-                ).await.unwrap();
+                    let launchlab_lock = launchlab_token.write().await;
 
-                let event_queue_account = account_map.cache_get(&market_pubkeys.event_q).expect("error geting queue states");
+                    let pc_data = account_map.cache_get(&pool_state.pc_vault).expect("error pd data");
+                    let coin_data  = account_map.cache_get(&pool_state.coin_vault).expect("error coin data");
 
-                get_queue_data(
-                    rpc_client.as_ref(), 
-                    &mut market_pubkeys, 
-                    event_queue_addr, 
-                    open_orders, 
-                    &pool_state.open_orders,
-                    Some(&event_queue_account)
-                ).await.unwrap();  
+                    let (mut market_pubkeys, open_orders, event_queue_addr) = get_keys_for_market(
+                        rpc_client.as_ref(),
+                        &pool_state.market,
+                        &pool_state.open_orders,
+                        Some(&open_order_account),
+                        Some(&market_account)
+                    ).await.unwrap();
 
-                pool.pc_mint_amount = spl_token::state::Account::unpack(&pc_data.data)?.amount;
-                pool.coin_mint_amount = spl_token::state::Account::unpack(&coin_data.data)?.amount;
-                pool.update(pool_state, market_pubkeys);
+                    let event_queue_account = account_map.cache_get(&market_pubkeys.event_q).expect("error geting queue states");
 
-                let token_out = pool.swap(buy_amount, pool.is_pc).unwrap();
-                let entry_price = pool.get_price(pool.is_pc).unwrap();                                                       
+                    get_queue_data(
+                        rpc_client.as_ref(), 
+                        &mut market_pubkeys, 
+                        event_queue_addr, 
+                        open_orders, 
+                        &pool_state.open_orders,
+                        Some(&event_queue_account)
+                    ).await.unwrap();  
 
-                let mut position = RaydiumV4Position::default();
-                position.size =   buy_amount as f64 / LAMPORTS_PER_SOL as f64;
-                position.token_held = token_out as f64;
-                position.entry_price = entry_price as f64;
+                    pool.pc_mint_amount = spl_token::state::Account::unpack(&pc_data.data)?.amount;
+                    pool.coin_mint_amount = spl_token::state::Account::unpack(&coin_data.data)?.amount;
+                    pool.update(pool_state, market_pubkeys);
 
-                let strategy = RaydiumV4PositionProtector::new(
-                    pool, 
-                    position, 
-                    0.6, 
-                    0.2, 
-                    0.8
-                );
+                    let entry_price = pool.get_price(pool.is_pc).unwrap();                                                       
 
-                raydium_token.strategy = strategy;
+                    let mut position = RaydiumV4Position::default();
+                    position.size =   launchlab_lock.strategy.position.size;
+                    position.token_held = launchlab_lock.strategy.position.token_held;
+                    position.entry_price = entry_price as f64;
+
+                    let strategy = RaydiumV4PositionProtector::new(
+                        pool, 
+                        position, 
+                        0.6, 
+                        0.2, 
+                        0.8
+                    );
+
+                    raydium_token.strategy = strategy;
+                    raydium_token.token_ata = launchlab_lock.token_ata;
+                    raydium_token.wsol_ata = launchlab_lock.wsol_ata;
 
 
-                snipe_write.raydium.insert(raydium_token.mint, raydium_token.into());
-                log::info!("Added Raydium Pool 🔥: {}", addrs.amm);
-                drop(snipe_write);
+                    snipe_write.raydium.insert(raydium_token.mint, raydium_token.into());
+                    log::info!("Added Raydium Pool 🔥: {}", addrs.amm);
+                    drop(snipe_write);
 
-                   
+                    
                 }
                 _=> {}
             }
+        }
         
+    } else {
+        if let Some(decoded_account) = decode_raydiumv4_account(&pool_account) {
+            match decoded_account {
+                RaydiumAmmV4Account::AmmInfo(pool_state) => {                
+                    let pc_data = account_map.cache_get(&pool_state.pc_vault).expect("error pd data");
+                    let coin_data  = account_map.cache_get(&pool_state.coin_vault).expect("error coin data");
 
+                    let (mut market_pubkeys, open_orders, event_queue_addr) = get_keys_for_market(
+                        rpc_client.as_ref(),
+                        &pool_state.market,
+                        &pool_state.open_orders,
+                        Some(&open_order_account),
+                        Some(&market_account)
+                    ).await.unwrap();
+
+                    let event_queue_account = account_map.cache_get(&market_pubkeys.event_q).expect("error geting queue states");
+
+                    get_queue_data(
+                        rpc_client.as_ref(), 
+                        &mut market_pubkeys, 
+                        event_queue_addr, 
+                        open_orders, 
+                        &pool_state.open_orders,
+                        Some(&event_queue_account)
+                    ).await.unwrap();  
+
+                    pool.pc_mint_amount = spl_token::state::Account::unpack(&pc_data.data)?.amount;
+                    pool.coin_mint_amount = spl_token::state::Account::unpack(&coin_data.data)?.amount;
+                    pool.update(pool_state, market_pubkeys);
+
+                    let token_out = pool.swap(buy_amount, pool.is_pc).unwrap();
+                    let entry_price = pool.get_price(pool.is_pc).unwrap();                                                       
+
+                    let mut position = RaydiumV4Position::default();
+                    position.size =   buy_amount as f64 / LAMPORTS_PER_SOL as f64;
+                    position.token_held = token_out as f64;
+                    position.entry_price = entry_price as f64;
+
+                    let strategy = RaydiumV4PositionProtector::new(
+                        pool, 
+                        position, 
+                        0.6, 
+                        0.2, 
+                        0.8
+                    );
+
+                    raydium_token.strategy = strategy;
+
+
+                    snipe_write.raydium.insert(raydium_token.mint, raydium_token.into());
+                    log::info!("Added Raydium Pool 🔥: {}", addrs.amm);
+                    drop(snipe_write);
+
+                    
+                }
+                _=> {}
+            }
+        }
     }
+        
 
     Ok(())
 }
@@ -404,7 +517,7 @@ pub async fn handle_pumpswap(
             match decoded_account {
                 PumpSwapAccount::Pool(new_pool) => {
                     
-                    let _pump_lock = pump_token.write().await;
+                    let pump_lock = pump_token.write().await;
 
                     let mut pool = PumpSwapPool::default();
                     pool.pool_address = addrs.pool;
@@ -412,7 +525,7 @@ pub async fn handle_pumpswap(
                     pool.quote_mint = new_pool.quote_mint;
                     pool.lp_supply = new_pool.lp_supply;
                     pool.lp_mint = new_pool.lp_mint;
-                    pool.lp_fee_basis_points = 20;
+                    pool.lp_fee_basis_points = 25;
                     pool.pool_base_token_account = new_pool.pool_base_token_account;
                     pool.pool_quote_token_account = new_pool.pool_quote_token_account;
 
@@ -420,8 +533,9 @@ pub async fn handle_pumpswap(
                   
                     // Todo Entry price and the rest
                     let mut position = PumpSwapPosition::default();
-                    position.size =   buy_amount as f64 / LAMPORTS_PER_SOL as f64;
-
+                    position.size =  pump_lock.strategy.position.size;
+                    position.token_held =  pump_lock.strategy.position.token_held;
+                    position.entry_price = pool.swap(1, !pumpswap_token.strategy.pool.is_base) as f64;
 
                     let strategy = PumpSwapPositionProtector::new(
                         pool, 
@@ -436,7 +550,7 @@ pub async fn handle_pumpswap(
                     // Insert New Pumpfun Token //
                     snipe_write.pumpswap_mint_token.insert(addrs.pool, pumpswap_token.mint).unwrap();
                     snipe_write.pumpswap.insert(pumpswap_token.mint, pumpswap_token.into()).unwrap();
-                    log::info!("Added PumpSwap: {}", addrs.pool);
+                    log::info!("Added PumpSwap Pool 🔥: {}", addrs.pool);
                 },
             }
         }
@@ -508,64 +622,59 @@ pub async fn handle_pumpswap(
 
 
 pub async fn handle_launchlab(
-    rpc_client: Arc<RpcClient>,
     account_map: Arc<AccountMap>,
     snipes: Arc<RwLock<Snipes>>,
-    mut raydium_token: RaydiumNewToken,
-    addrs: Initialize2InstructionAccounts,
-    is_pc: bool,
+    mut launchlab_token: LaunchLabToken,
+    addrs: InitializeInstructionAccounts,
+    initialize: Initialize,
     buy_amount: u64,
 ) -> anyhow::Result<()> {
 
-    let pool_account = account_map.cache_get(&addrs.amm).expect("error getting pool state");
-    let open_order_account = account_map.cache_get(&addrs.amm_open_orders).expect("error geting open order state");
-    let market_account = account_map.cache_get(&addrs.serum_market).expect("eror getting market state");
-    
+    let pool_account = account_map.cache_get(&addrs.pool_state).expect("error getting pool state");    
     let mut snipe_write = snipes.write().await;
 
-          
-    let mut pool = RaydiumV4Pool::default();
-    pool.pool_addr = addrs.amm;
-    pool.is_pc = is_pc;
-
-    if let Some(decoded_account) = decode_raydiumv4_account(&pool_account) {
+    if let Some(decoded_account) = decode_launchlab_account(&pool_account) {
         match decoded_account {
-            RaydiumAmmV4Account::AmmInfo(pool_state) => {                
-                let pc_data = account_map.cache_get(&pool_state.pc_vault).expect("error pd data");
-                let coin_data  = account_map.cache_get(&pool_state.coin_vault).expect("error coin data");
+            RaydiumLaunchpadAccount::PoolState(pool_state) => {                
+                
+                let mut pool = LaunchLabPool::default();
 
-                let (mut market_pubkeys, open_orders, event_queue_addr) = get_keys_for_market(
-                    rpc_client.as_ref(),
-                    &pool_state.market,
-                    &pool_state.open_orders,
-                    Some(&open_order_account),
-                    Some(&market_account)
-                ).await.unwrap();
+                 if pool_state.quote_mint == WSOL {
+                    launchlab_token.mint = pool_state.base_mint;
+                    pool.is_base = true
+                } else {
+                    launchlab_token.mint = pool_state.base_mint;
+                    pool.is_base = false
+                }
 
-                let event_queue_account = account_map.cache_get(&market_pubkeys.event_q).expect("error geting queue states");
+                pool.pool_address = addrs.pool_state;
+                pool.base_mint = addrs.base_mint;
+                pool.quote_mint = addrs.quote_mint;
+                pool.base_vault = addrs.base_vault;
+                pool.quote_vault = addrs.quote_vault;
+                pool.base_token_program = addrs.base_token_program;
+                pool.quote_token_program = addrs.quote_token_program;
+                pool.authority = addrs.authority;
+                pool.platform_config = addrs.platform_config;
 
-                get_queue_data(
-                    rpc_client.as_ref(), 
-                    &mut market_pubkeys, 
-                    event_queue_addr, 
-                    open_orders, 
-                    &pool_state.open_orders,
-                    Some(&event_queue_account)
-                ).await.unwrap();  
 
-                pool.pc_mint_amount = spl_token::state::Account::unpack(&pc_data.data)?.amount;
-                pool.coin_mint_amount = spl_token::state::Account::unpack(&coin_data.data)?.amount;
-                pool.update(pool_state, market_pubkeys);
+                pool.base_decimals = pool.base_decimals;
+                pool.quote_decimals = pool.quote_decimals;
+                pool.virtual_base = pool_state.virtual_base;
+                pool.virtual_quote = pool_state.virtual_quote;
+                pool.real_base = pool_state.real_base;
+                pool.real_quote = pool_state.real_quote;               
+                pool.curve_params = initialize.curve_param;
 
-                let token_out = pool.swap(buy_amount, pool.is_pc).unwrap();
-                let entry_price = pool.get_price(pool.is_pc).unwrap();                                                       
+                let token_out = pool.swap(buy_amount, pool.is_base) as f64;
+                //let entry_price = pool.get_price(pool.is_pc).unwrap();                                                       
 
-                let mut position = RaydiumV4Position::default();
+                let mut position = LaunchLabPosition::default();
                 position.size =   buy_amount as f64 / LAMPORTS_PER_SOL as f64;
                 position.token_held = token_out as f64;
-                position.entry_price = entry_price as f64;
+                //position.entry_price = entry_price as f64;
 
-                let strategy = RaydiumV4PositionProtector::new(
+                let strategy = LaunchLabPositionProtector::new(
                     pool, 
                     position, 
                     0.6, 
@@ -573,15 +682,16 @@ pub async fn handle_launchlab(
                     0.8
                 );
 
-                raydium_token.strategy = strategy;
+                launchlab_token.strategy = strategy;
 
-
-                snipe_write.raydium.insert(raydium_token.mint, raydium_token.into());
-                log::info!("Added Raydium Pool 🔥: {}", addrs.amm);
+                snipe_write.launchlab_mint_pool.insert(launchlab_token.strategy.pool.pool_address, launchlab_token.mint);
+                snipe_write.launchlab.insert(launchlab_token.mint, launchlab_token.into());
+                log::info!("Added LaunchLab Pool 🔥: {}", addrs.pool_state);
                 drop(snipe_write);
 
                    
                 }
+                #[allow(unreachable_patterns)]
                 _=> {}
             }
         

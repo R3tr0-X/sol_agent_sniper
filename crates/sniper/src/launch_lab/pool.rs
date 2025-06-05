@@ -1,16 +1,22 @@
 use anyhow::{Result, format_err};
 use solana_sdk::pubkey::Pubkey;
+use super::types::*;
 
 pub const TEN_THOUSAND: u128 = 10000;
 
 
 #[derive(Clone, Default, Debug)]
 pub struct LaunchLabPool {
+    pub curve_params: CurveParams,
     pub pool_address: Pubkey,
     pub base_mint: Pubkey,
     pub quote_mint: Pubkey,
     pub base_vault: Pubkey,
     pub quote_vault: Pubkey,
+    pub base_token_program: Pubkey,
+    pub quote_token_program: Pubkey,
+    pub authority: Pubkey,
+    pub platform_config: Pubkey,
     pub lp_fee_basis_points: u64,
     pub virtual_base: u64,
     pub virtual_quote: u64,
@@ -29,8 +35,17 @@ impl LaunchLabPool {
     }
 
     pub fn swap(&self, amount_in: u64, is_base: bool) -> u64 {
-        
-        return 1
+        match &self.curve_params {
+            CurveParams::Constant { data: _ } => {
+                return constant_curve_swap(&self, amount_in, is_base)
+            },
+            CurveParams::Fixed { data: _ } => {
+                return fixed_curve_swap(&self, amount_in, is_base)
+            },
+            CurveParams::Linear { data: _ } => {
+                return linear_curve_swap(&self, amount_in, is_base)
+            },
+        }
     }
 
 

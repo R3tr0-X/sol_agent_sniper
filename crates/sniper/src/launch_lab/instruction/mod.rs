@@ -12,12 +12,14 @@ pub mod migrate_amm;
 pub mod initialize;
 
 
-pub use buy_exact_in::BuyExactInInstructionAccounts;
-pub use buy_exact_out::BuyExactOutInstructionAccounts;
-pub use sell_exact_in::SellExactInInstructionAccounts;
-pub use sell_exact_out::SellExactOutInstructionAccounts;
+pub use buy_exact_in::launchlab_buy_exact_in_ix;
+pub use buy_exact_out::launchlab_buy_exact_out_ix;
+pub use sell_exact_in::launchlab_sell_exact_in_ix;
+pub use sell_exact_out::launchlab_sell_exact_out_ix;
 pub use migrate_amm::MigrateToAmmInstructionAccounts;
 pub use initialize::InitializeInstructionAccounts;
+
+
 
 
 #[derive(
@@ -38,9 +40,10 @@ pub enum RaydiumLaunchpadInstruction {
     SellExactOut(sell_exact_out::SellExactOut),
     PoolCreateEvent(pool_creation_event::PoolCreateEvent),
     TradeEvent(trade_event::TradeEvent),
+    Initialize(initialize::Initialize)
 }
 
-fn decode_launchlab_instruction(
+pub fn decode_launchlab_instructions(
     instruction: &Instruction,
 ) -> Option<carbon_core::instruction::DecodedInstruction<RaydiumLaunchpadInstruction>> {
     if !instruction.program_id.eq(&LAUNCHLAB_PROGRAM_ID) {
@@ -55,5 +58,6 @@ fn decode_launchlab_instruction(
         RaydiumLaunchpadInstruction::SellExactOut => sell_exact_out::SellExactOut,
         RaydiumLaunchpadInstruction::PoolCreateEvent => pool_creation_event::PoolCreateEvent,
         RaydiumLaunchpadInstruction::TradeEvent => trade_event::TradeEvent,
+        RaydiumLaunchpadInstruction::Initialize => initialize::Initialize,
     )
 }

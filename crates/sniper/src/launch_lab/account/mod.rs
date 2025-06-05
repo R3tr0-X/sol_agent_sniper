@@ -13,7 +13,7 @@ pub enum RaydiumLaunchpadAccount {
 
 
 
-fn decode_raydium_launchlab_account(
+pub fn decode_launchlab_account(
     account: &Account,
 ) -> Option<RaydiumLaunchpadAccount> {
         if !account.owner.eq(&LAUNCHLAB_PROGRAM_ID) {

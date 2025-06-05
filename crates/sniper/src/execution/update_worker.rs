@@ -1,15 +1,18 @@
 use anyhow::Ok;
+use carbon_core::deserialize::ArrangeAccounts;
 use solana_client::nonblocking::rpc_client::RpcClient;
+use solana_sdk::instruction::{AccountMeta, Instruction};
 use solana_sdk::program_pack::Pack;
 use tokio::sync::{broadcast::error::RecvError, RwLock};
 use log::error;
 use std::sync::Arc;
 use raydium::{decode_raydiumv4_account, RaydiumAmmV4Account, get_keys_for_market, get_queue_data};
+use crate::launch_lab::initialize::Initialize;
 use crate::pumpfun::{PumpfunInstruction, LAMPORTS_PER_SOL, decode_pumpfun_instruction};
 use crate::pumpfun_swap::{PumpSwapInstruction, decode_pumpswap_instruction};
+use crate::launch_lab::{RaydiumLaunchpadInstruction, decode_launchlab_instructions};
 use crate::utils::{
-    AccountMap, BlockTxLogs, Broadcaster, LatestBlock, PoolUpdate, SellInfo, Snipes, TradeType,
-    PumpfunTradeEvent, PumpswapTradeEvent, PositionAction
+    get_current_time, AccountMap, BlockTxLogs, Broadcaster, LatestBlock, LaunchLabTradeEvent, PoolUpdate, PositionAction, PumpfunTradeEvent, PumpswapTradeEvent, SellInfo, Snipes, TradeType
 };
 
 
@@ -25,9 +28,7 @@ pub async fn update_worker(
 ) -> anyhow::Result<()> {
     
 
-
     let mut tx_log_rx = tx_log_channel.subscribe().await;
-
    
     loop { 
         tokio::select! {
@@ -55,6 +56,14 @@ pub async fn update_worker(
                                 pumpswap_ix.data, 
                                 &mut sells, 
                                 &snipes
+                            ).await.unwrap()
+                       }
+                       if let Some(launchlab_ix) = decode_launchlab_instructions(&ix) {
+                            launchlab_update_task(
+                                launchlab_ix.data, 
+                                &mut sells, 
+                                &snipes,
+                                launchlab_ix.accounts
                             ).await.unwrap()
                        }
 
@@ -415,4 +424,69 @@ pub async fn raydiumv4_update_task(
     
     Ok(())
    
+}
+
+
+pub async fn launchlab_update_task(
+    ix: RaydiumLaunchpadInstruction,
+    sells: &mut Vec<SellInfo>,
+    snipes: &Arc<RwLock<Snipes>>,
+    accounts_meta: Vec<AccountMeta>,
+) -> anyhow::Result<()>{
+
+    
+    let snipes_read = snipes.read().await;
+
+    match ix {
+        RaydiumLaunchpadInstruction::TradeEvent(trade_event) => {
+            if let Some(&mint) = snipes_read.launchlab_mint_pool.get(&trade_event.pool_state) {
+                 if let Some(launchlab_token) = snipes_read.launchlab.get(&mint) {
+                    let mint = mint;
+                    let mut launchlab_lock = launchlab_token.write().await;
+    
+                    let trade_event = LaunchLabTradeEvent {
+                        timestamp: get_current_time(),
+                        virtual_base: trade_event.virtual_base,
+                        virtual_quote: trade_event.virtual_quote,
+                        real_base: trade_event.real_base_after, 
+                        real_quote: trade_event.real_quote_after
+                    };
+
+                    launchlab_lock.strategy.update_trade_events(trade_event);
+
+                    match launchlab_lock.strategy.check_positions(){
+                        PositionAction::ReducePosition(sell_amount) => {
+                            let sell_info = SellInfo {
+                                token: mint,
+                                sell_amount,
+                                trade_type: TradeType::LaunchLab,
+                            };
+
+                        sells.push(sell_info);
+
+                        },
+                        PositionAction::EmergencyExit => {
+                            let sell_info = SellInfo {
+                                token: mint,
+                                sell_amount: launchlab_lock.strategy.position.token_held as u64,
+                                trade_type: TradeType::LaunchLab,
+                            };
+
+                        sells.push(sell_info);
+
+                        },
+                        _=> {}
+                    }          
+
+                 }                   
+
+            }
+        },
+        RaydiumLaunchpadInstruction::MigrateToAmm(migrate_to_amm) => {
+            let addrs = Initialize::arrange_accounts(&accounts_meta).unwrap();
+        }
+        _=> {}
+    }
+
+    Ok(())
 }

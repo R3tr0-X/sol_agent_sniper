@@ -20,3 +20,10 @@ pub use types::*;
 
 pub const LAUNCHLAB_PROGRAM_ID: Pubkey =
     Pubkey::from_str_const("LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj");
+
+
+pub const LAUNCHLAB_GLOBAL_CONFIG: Pubkey =
+    Pubkey::from_str_const("LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj");
+
+pub const LAUNCHLAB_EVENT_AUTHORITY: Pubkey =
+    Pubkey::from_str_const("LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj");

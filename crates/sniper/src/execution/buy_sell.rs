@@ -9,6 +9,7 @@ use solana_sdk::signer::{keypair::Keypair, Signer};
 use crate::utils::{Broadcaster, BuyInfo, LatestBlock, SellInfo, Snipes, TxComposeData, TradeType};
 use crate::pumpfun_swap::{pumpswap_buy_ix, pumpswap_sell_ix};
 use crate::pumpfun::{pumpfun_buy_ix, pumpfun_sell_ix};
+use crate::launch_lab::{launchlab_buy_exact_in_ix, launchlab_sell_exact_in_ix};
 
 use super::SniperConfig;
 
@@ -108,7 +109,41 @@ pub async fn sell_worker(
                                         swap_ixes.push(sell_ix);
 
                                     } 
-                                },
+                                }, 
+                                TradeType::LaunchLab => {
+                                    if let Some(launchlab_token) = snipes_read.launchlab.get(&sell.token) { 
+                                        let launchlab_read = launchlab_token.read().await;
+
+                                        let amount_out = launchlab_read.strategy.pool.swap(sell.sell_amount, launchlab_read.strategy.pool.is_base);
+
+                                        let (base_token_account, quote_token_account) = if launchlab_read.strategy.pool.is_base {
+                                            (launchlab_read.token_ata, launchlab_read.wsol_ata)
+                                        } else {
+                                            (launchlab_read.wsol_ata, launchlab_read.token_ata)
+                                        };
+
+                                        let sell_ix = launchlab_sell_exact_in_ix(
+                                            sell.sell_amount, 
+                                            amount_out,
+                                            0, 
+                                            payer.pubkey(),
+                                            launchlab_read.strategy.pool.authority,
+                                            launchlab_read.strategy.pool.platform_config,
+                                            launchlab_read.strategy.pool.pool_address,
+                                            launchlab_read.strategy.pool.base_mint,
+                                            launchlab_read.strategy.pool.quote_mint,
+                                            base_token_account, 
+                                            quote_token_account,
+                                            launchlab_read.strategy.pool.base_vault,
+                                            launchlab_read.strategy.pool.quote_vault,
+                                            launchlab_read.strategy.pool.base_token_program,
+                                            launchlab_read.strategy.pool.quote_token_program,
+                                        ).unwrap();
+
+                                        swap_ixes.push(sell_ix);
+                                    }
+
+                                }
                             }
 
                             
@@ -237,8 +272,40 @@ pub async fn buy_worker(
 
                                     }                                    
                                     
-                                }
+                                }, 
+                                TradeType::LaunchLab => {
+                                     if let Some(launchlab_token) = snipes_read.launchlab.get(&buy.token) { 
+                                        let launchlab_read = launchlab_token.read().await;
 
+                                        let amount_out = launchlab_read.strategy.pool.swap(buy.buy_amount, launchlab_read.strategy.pool.is_base);
+
+                                        let (base_token_account, quote_token_account) = if launchlab_read.strategy.pool.is_base {
+                                            (launchlab_read.token_ata, launchlab_read.wsol_ata)
+                                        } else {
+                                            (launchlab_read.wsol_ata, launchlab_read.token_ata)
+                                        };
+
+                                        let buy_ix = launchlab_buy_exact_in_ix(
+                                            buy.buy_amount, 
+                                            amount_out,
+                                            0, 
+                                            payer.pubkey(),
+                                            launchlab_read.strategy.pool.authority,
+                                            launchlab_read.strategy.pool.platform_config,
+                                            launchlab_read.strategy.pool.pool_address,
+                                            launchlab_read.strategy.pool.base_mint,
+                                            launchlab_read.strategy.pool.quote_mint,
+                                            base_token_account, 
+                                            quote_token_account,
+                                            launchlab_read.strategy.pool.base_vault,
+                                            launchlab_read.strategy.pool.quote_vault,
+                                            launchlab_read.strategy.pool.base_token_program,
+                                            launchlab_read.strategy.pool.quote_token_program,
+                                        ).unwrap();
+
+                                        swap_ixes.push(buy_ix);
+                                     }
+                                }
                             }                      
 
                         }

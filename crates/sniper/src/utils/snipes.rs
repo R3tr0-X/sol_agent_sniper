@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use super::RaydiumV4PositionProtector;
 use super::PumpfunPositionProtector;
 use super::PumpSwapPositionProtector;
+use super::LaunchLabPositionProtector;
 use tokio::sync::RwLock;
 
 #[derive(Debug, Clone)]
@@ -10,6 +11,7 @@ pub enum TradeType {
     Raydium, 
     Pumpfun,
     PumpSwap,
+    LaunchLab
 }
 
 
@@ -63,7 +65,7 @@ pub struct RaydiumNewToken {
 
 #[derive(Default, Clone)]
 pub struct LaunchLabToken {
-	pub strategy: RaydiumV4PositionProtector,
+	pub strategy: LaunchLabPositionProtector,
 	pub mint: Pubkey,
 	pub token_ata: Pubkey,
 	pub wsol_ata: Pubkey,	
@@ -76,5 +78,7 @@ pub struct Snipes {
     pub pumpfun: HashMap<Pubkey, RwLock<PumpFunSnipe>>,
     pub pumpswap: HashMap<Pubkey, RwLock<PumpSwapSnipe>>,
     pub pumpswap_mint_token: HashMap<Pubkey, Pubkey>,
-    pub raydium: HashMap<Pubkey, RwLock<RaydiumNewToken>>
+    pub launchlab_mint_pool: HashMap<Pubkey, Pubkey>,
+    pub raydium: HashMap<Pubkey, RwLock<RaydiumNewToken>>,
+    pub launchlab: HashMap<Pubkey, RwLock<LaunchLabToken>>
 }

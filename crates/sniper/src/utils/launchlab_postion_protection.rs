@@ -97,7 +97,7 @@ impl LaunchLabPositionProtector {
        if pnl >= self.config.take_profit as f32 {            
            let sell_token = self.position.token_held * pnl as f64;
 
-           let sol_out = self.pool.get_sell_price(sell_token as u64).unwrap();
+           let sol_out = self.pool.swap(sell_token as u64, self.pool.is_base) as f64;
            let sol_out = sol_out as f64 / LAMPORTS_PER_SOL as f64;
 
            self.position.size = self.position.size - sol_out;
@@ -123,7 +123,7 @@ impl LaunchLabPositionProtector {
         self.pool.real_base = trade_event.real_base;
         self.pool.real_quote = trade_event.real_quote;
     
-       let current_price = self.pool.get_sell_price(1).unwrap();   
+       let current_price = self.pool.swap(1, self.pool.is_base) as f64;   
        self.update_price_history(current_price, timestamp);
 
        let pool = &self.pool;
@@ -136,7 +136,7 @@ impl LaunchLabPositionProtector {
     fn adjust_stops(position: &mut LaunchLabPosition, pool: &LaunchLabPool) {   
 
         let position_lamport = position.size * LAMPORTS_PER_SOL as f64;
-        let new_sol_out = pool.get_sell_price(position.token_held as u64).unwrap();
+        let new_sol_out = pool.swap(position.token_held as u64, pool.is_base) as f64;
         let sol_pct = (new_sol_out as f64 / position_lamport) as f32;
 
         if sol_pct > position.unrealized_pnl {
