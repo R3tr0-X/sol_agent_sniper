@@ -676,7 +676,7 @@ pub async fn handle_launchlab(
                 let mut position = LaunchLabPosition::default();
                 position.size =   buy_amount as f64 / LAMPORTS_PER_SOL as f64;
                 position.token_held = token_out as f64;
-                //position.entry_price = entry_price as f64;
+                position.entry_price = pool.swap(1, !pool.is_base) as f64;
 
                 let strategy = LaunchLabPositionProtector::new(
                     pool, 

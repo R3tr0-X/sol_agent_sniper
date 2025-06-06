@@ -13,7 +13,7 @@ pub mod initialize;
 
 
 pub use buy_exact_in::launchlab_buy_exact_in_ix;
-pub use buy_exact_out::launchlab_buy_exact_out_ix;
+//pub use buy_exact_out::launchlab_buy_exact_out_ix;
 pub use sell_exact_in::launchlab_sell_exact_in_ix;
 pub use sell_exact_out::launchlab_sell_exact_out_ix;
 pub use migrate_amm::MigrateToAmmInstructionAccounts;

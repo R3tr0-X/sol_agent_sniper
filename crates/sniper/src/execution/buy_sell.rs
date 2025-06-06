@@ -61,12 +61,12 @@ pub async fn sell_worker(
                                     if let Some(pumpfun_token) = snipes_read.pumpfun.get(&sell.token) {
                                         let pumpfun_read = pumpfun_token.read().await;
 
-                                        let amount_out = pumpfun_read.strategy.pool.get_sell_price(sell.sell_amount).unwrap() as u64;
-
+                                        let amount_out = pumpfun_read.strategy.pool.get_sell_price(sell.sell_amount).unwrap() as u64;  
+                                        let amount_with_slippage = pumpfun_read.strategy.pool.amount_with_slippage(amount_out, false).unwrap(); 
 
                                         let sell_ix = pumpfun_sell_ix(
                                             sell.sell_amount, 
-                                            amount_out, 
+                                            amount_with_slippage, 
                                             pumpfun_read.mint,
                                             pumpfun_read.bonding_curve,
                                             pumpfun_read.associated_bonding_curve,
@@ -84,6 +84,7 @@ pub async fn sell_worker(
                                         let pumpswap_read = pumpswap_token.read().await;
 
                                         let amount_out = pumpswap_read.strategy.pool.swap(sell.sell_amount, !pumpswap_read.strategy.pool.is_base);
+                                        let amount_with_slippage = pumpswap_read.strategy.pool.amount_with_slippage(amount_out, false).unwrap();
 
                                         let (base_token_account, quote_token_account) = if pumpswap_read.strategy.pool.is_base {
                                             (pumpswap_read.token_ata, pumpswap_read.wsol_ata)
@@ -93,7 +94,7 @@ pub async fn sell_worker(
 
                                         let sell_ix = pumpswap_sell_ix(
                                             sell.sell_amount, 
-                                            amount_out, 
+                                            amount_with_slippage, 
                                             pumpswap_read.strategy.pool.pool_address,
                                             payer.pubkey(),
                                             pumpswap_read.strategy.pool.base_mint,
@@ -115,6 +116,7 @@ pub async fn sell_worker(
                                         let launchlab_read = launchlab_token.read().await;
 
                                         let amount_out = launchlab_read.strategy.pool.swap(sell.sell_amount, launchlab_read.strategy.pool.is_base);
+                                        let amount_with_slippage = launchlab_read.strategy.pool.swap(amount_out, false);
 
                                         let (base_token_account, quote_token_account) = if launchlab_read.strategy.pool.is_base {
                                             (launchlab_read.token_ata, launchlab_read.wsol_ata)
@@ -124,7 +126,7 @@ pub async fn sell_worker(
 
                                         let sell_ix = launchlab_sell_exact_in_ix(
                                             sell.sell_amount, 
-                                            amount_out,
+                                            amount_with_slippage,
                                             0, 
                                             payer.pubkey(),
                                             launchlab_read.strategy.pool.authority,
@@ -207,13 +209,13 @@ pub async fn buy_worker(
         
                                         let is_pc = raydium_read.strategy.pool.is_pc;
                                         let amount_out = raydium_read.strategy.pool.swap(buy.buy_amount, !is_pc).unwrap();
-        
+                                                
                                         let swap_ix = raydium_read.strategy.pool.swap_ixes(
                                             &payer.pubkey(), 
                                             &raydium_read.token_ata, 
                                             &raydium_read.wsol_ata, 
                                             buy.buy_amount,
-                                            amount_out / 2, 
+                                            amount_out, 
                                             !is_pc
                                         ).unwrap();
         
@@ -226,9 +228,10 @@ pub async fn buy_worker(
                                         let pumpfun_read = pumpfun_token.read().await;
 
                                         let amount_out = pumpfun_read.strategy.pool.get_buy_price(buy.buy_amount).unwrap();
+                                        let amount_with_slippage = pumpfun_read.strategy.pool.amount_with_slippage(amount_out as u64, false).unwrap();
 
                                         let buy_ix = pumpfun_buy_ix(
-                                            amount_out as u64, 
+                                            amount_with_slippage, 
                                             buy.buy_amount,
                                             pumpfun_read.mint,
                                             pumpfun_read.bonding_curve,
@@ -246,6 +249,7 @@ pub async fn buy_worker(
                                         let pumpswap_read = pumpswap_token.read().await;
 
                                         let amount_out = pumpswap_read.strategy.pool.swap(buy.buy_amount, pumpswap_read.strategy.pool.is_base);
+                                        let amount_with_slippage = pumpswap_read.strategy.pool.amount_with_slippage(amount_out, false).unwrap();
 
                                         let (base_token_account, quote_token_account) = if pumpswap_read.strategy.pool.is_base {
                                             (pumpswap_read.token_ata, pumpswap_read.wsol_ata)
@@ -254,7 +258,7 @@ pub async fn buy_worker(
                                         };
 
                                         let buy_ix = pumpswap_buy_ix(
-                                            amount_out, 
+                                            amount_with_slippage, 
                                             buy.buy_amount, 
                                             pumpswap_read.strategy.pool.pool_address,
                                             payer.pubkey(),
@@ -278,6 +282,7 @@ pub async fn buy_worker(
                                         let launchlab_read = launchlab_token.read().await;
 
                                         let amount_out = launchlab_read.strategy.pool.swap(buy.buy_amount, launchlab_read.strategy.pool.is_base);
+                                        let amount_with_slippage = launchlab_read.strategy.pool.amount_with_slippage(amount_out, false).unwrap();
 
                                         let (base_token_account, quote_token_account) = if launchlab_read.strategy.pool.is_base {
                                             (launchlab_read.token_ata, launchlab_read.wsol_ata)
@@ -287,7 +292,7 @@ pub async fn buy_worker(
 
                                         let buy_ix = launchlab_buy_exact_in_ix(
                                             buy.buy_amount, 
-                                            amount_out,
+                                            amount_with_slippage,
                                             0, 
                                             payer.pubkey(),
                                             launchlab_read.strategy.pool.authority,

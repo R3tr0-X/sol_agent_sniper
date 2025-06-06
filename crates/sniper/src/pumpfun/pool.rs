@@ -1,6 +1,6 @@
+use anyhow::{Result, format_err};
 
-
-
+pub const TEN_THOUSAND: u128 = 10000;
 
 
 #[derive(Debug, Default, Clone)]
@@ -125,6 +125,27 @@ impl LiquidityPool {
 
         // Return total including fee, converting back to u64
         (total_sell_value + fee) as u64
+    }
+
+    pub fn amount_with_slippage(&self, amount: u64, up_towards: bool) -> Result<u64> {
+        let amount = amount as u128;
+        let slippage_bps = 2 as u128;
+               
+        let amount_with_slippage = if up_towards {
+            amount
+                .checked_mul(slippage_bps.checked_add(TEN_THOUSAND).unwrap())
+                .unwrap()
+                .checked_div(TEN_THOUSAND)
+                .unwrap()
+        } else {
+            amount
+                .checked_mul(TEN_THOUSAND.checked_sub(slippage_bps).unwrap())
+                .unwrap()
+                .checked_div(TEN_THOUSAND)
+                .unwrap()
+        };
+        u64::try_from(amount_with_slippage)
+            .map_err(|_| format_err!("failed to read keypair from {}", amount_with_slippage))
     }
 
 }
